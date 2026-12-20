@@ -28,6 +28,7 @@ and HTTP server so models can be compared with one Docker command.
 - LLM images with OpenAI-compatible and Ollama-compatible APIs
 - VLM images with OpenAI-compatible image chat
 - Streaming responses, host-mounted models, and SHA-256 checks
+- OpenAI-compatible tool calls on the LLM server (experimental, prompt-based)
 - RK3576 benchmark data for the configured LLM models
 
 This is a personal testing project, not a production inference platform.
@@ -323,6 +324,7 @@ available for the VLM server; use its HTTP API for image requests.
 | `PORT` | `8001` | TCP port | Set the HTTP server port inside the container. |
 | `LOG_LEVEL` | `info` | `critical`, `error`, `warning`, `info`, `debug` | Set Python and Uvicorn logging verbosity. |
 | `INTERACTIVE_CHAT` | `false` | `true`, `false` | Open the LLM terminal chat on the container's stdin/stdout. |
+| `RKLLM_TOOL_CALLING` | `true` | `true`, `false` | Enable the OpenAI-compatible tool-call bridge on the LLM server. |
 
 Set variables with `docker run -e NAME=value`.
 
@@ -427,6 +429,49 @@ such as the tested DeepSeek-R1 conversion, the server reserves additional
 internal generation room so a small visible `max_tokens` value can still
 produce the final answer.
 
+### Tool calling (OpenAI-compatible)
+
+The LLM server can expose OpenAI-native `tool_calls` to clients such as
+OpenCode. Tool definitions are injected into the prompt, and `<tool_call>`
+blocks in the model output are translated into `choices[0].message.tool_calls`
+(or `delta.tool_calls` when streaming). `role: "tool"` messages and assistant
+messages with `content: null` are accepted.
+
+```bash
+curl http://localhost:8001/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "rkllm-model",
+    "messages": [{"role": "user", "content": "What is the weather in Paris?"}],
+    "tools": [{
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "Get the current weather for a city",
+        "parameters": {
+          "type": "object",
+          "properties": {"city": {"type": "string"}},
+          "required": ["city"]
+        }
+      }
+    }],
+    "tool_choice": "auto",
+    "stream": false
+  }'
+```
+
+`GET /v1/models` includes `tools` in `capabilities` while this bridge is enabled.
+Set `RKLLM_TOOL_CALLING=false` to disable it. The smoke test is available at:
+
+```bash
+python3 tests/test_tool_calling.py http://localhost:8001/v1 rkllm-model
+```
+
+This is a prompt-level bridge, not RKLLM's native C API function-calling path,
+so no model reconversion is required. Reliability depends on the model's
+instruction following; Qwen3 1.7B/4B are better choices than Qwen2.5 1.5B for
+agent work.
+
 ### Ollama-Compatible Example
 
 ```bash
@@ -497,6 +542,7 @@ The machine-readable results are in [`benchmarks/rk3576.csv`](benchmarks/rk3576.
 │                             Model download definitions
 ├── runtime/                  ARM64 RKLLM/RKNN libraries and Python wheel
 ├── scripts/                  Platform detection and frequency tuning
+├── tests/                    API smoke tests
 └── .github/workflows/        Environment and model image builds
 ```
 
