@@ -470,7 +470,8 @@ python3 tests/test_tool_calling.py http://localhost:8001/v1 rkllm-model
 This is a prompt-level bridge, not RKLLM's native C API function-calling path,
 so no model reconversion is required. Reliability depends on the model's
 instruction following; Qwen3 1.7B/4B are better choices than Qwen2.5 1.5B for
-agent work.
+agent work. Tool instructions are placed immediately before the model's reply
+turn so smaller models follow them more reliably in long agent prompts.
 
 ### Ollama-Compatible Example
 

@@ -1070,30 +1070,6 @@ def build_prompt(
     """Build prompt from messages, optionally with tool-calling instructions."""
     prompt = ""
 
-    if tools:
-        definitions = []
-        for tool in tools:
-            data = tool.model_dump(exclude_none=True) if hasattr(tool, "model_dump") else tool.dict(exclude_none=True)
-            if data.get("type", "function") == "function" and data.get("function"):
-                definitions.append(data["function"])
-        if definitions:
-            instruction = (
-                "You have access to the following tools. Call them when they are needed.\n"
-                "Tools (JSON):\n"
-                + json.dumps(definitions, ensure_ascii=False)
-                + "\n\nTo call a tool, respond with a line in exactly this format:\n"
-                '<tool_call>{"name": "tool_name", "arguments": {"arg": "value"}}</tool_call>\n'
-                "The arguments value must be a JSON object. Call only listed tools. "
-                "Do not describe this format to the user. After receiving tool results, "
-                "either call another tool or answer normally."
-            )
-            forced = forced_tool_name(tool_choice)
-            if forced:
-                instruction += f" You must call the tool {forced!r} now."
-            elif tool_mode(tool_choice) == "required":
-                instruction += " You must call at least one tool now."
-            prompt += f"System: {instruction}\n\n"
-
     for msg in messages:
         content = message_text(msg.content)
         if msg.role == 'system':
@@ -1128,6 +1104,31 @@ def build_prompt(
         elif msg.role == 'tool':
             label = msg.name or msg.tool_call_id or "tool"
             prompt += f"Tool result ({label}): {content}\n"
+
+    if tools:
+        definitions = []
+        for tool in tools:
+            data = tool.model_dump(exclude_none=True) if hasattr(tool, "model_dump") else tool.dict(exclude_none=True)
+            if data.get("type", "function") == "function" and data.get("function"):
+                function = dict(data["function"])
+                function.pop("strict", None)
+                definitions.append(function)
+        if definitions:
+            instruction = (
+                "TOOL CALLING IS REQUIRED WHEN A TOOL CAN ANSWER THE USER. "
+                "Call only the tools listed below. Respond with ONLY one line in exactly this format:\n"
+                '<tool_call>{"name":"tool_name","arguments":{}}</tool_call>\n'
+                "The arguments value must be a JSON object. Do not answer in prose instead of "
+                "calling a tool. After receiving tool results, either call another tool or answer normally.\n"
+                "Tools (JSON):\n"
+                + json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
+            )
+            forced = forced_tool_name(tool_choice)
+            if forced:
+                instruction += f" You must call the tool {forced!r} now."
+            elif tool_mode(tool_choice) == "required":
+                instruction += " You must call at least one tool now."
+            prompt += f"System: {instruction}\n\n"
 
     # Ensure it ends with Assistant:
     if not prompt.strip().endswith("Assistant:"):
