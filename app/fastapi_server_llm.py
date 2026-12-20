@@ -1664,7 +1664,11 @@ async def create_chat_completion(request: ChatCompletionRequest):
 
                     # Estimate token usage
                     prompt_tokens = estimate_tokens(
-                        build_prompt(request.messages, active_tools, request.tool_choice)
+                        build_prompt(
+                            request.messages,
+                            request.tools if tool_calling_requested(request) else None,
+                            request.tool_choice,
+                        )
                     )
                     completion_tokens = estimate_tokens(
                         req_state.full_response + req_state.reasoning_response
