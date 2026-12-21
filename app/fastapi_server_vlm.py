@@ -19,6 +19,7 @@ import io
 import json
 import logging
 import math
+import re
 import wave
 from functools import lru_cache
 import os
@@ -276,7 +277,21 @@ class ContentPart(BaseModel):
 
 class Message(BaseModel):
     role: str
-    content: Union[str, List[ContentPart]]
+    content: Optional[Union[str, List[ContentPart]]] = None
+    name: Optional[str] = None
+    tool_call_id: Optional[str] = None
+    tool_calls: Optional[List[Dict[str, Any]]] = None
+
+
+class Function(BaseModel):
+    name: str
+    description: Optional[str] = None
+    parameters: Optional[Dict[str, Any]] = None
+
+
+class Tool(BaseModel):
+    type: str = "function"
+    function: Optional[Function] = None
 
 
 class ChatCompletionRequest(BaseModel):
@@ -292,6 +307,8 @@ class ChatCompletionRequest(BaseModel):
     presence_penalty: Optional[float] = Field(0.0, ge=-2.0, le=2.0)
     frequency_penalty: Optional[float] = Field(0.0, ge=-2.0, le=2.0)
     stop: Optional[List[str]] = None
+    tools: Optional[List[Tool]] = None
+    tool_choice: Optional[Any] = None
     max_context_len: Optional[int] = Field(2048, ge=512, le=8192)
     rknn_core_num: Optional[int] = Field(3, ge=1, le=4)
     # Common OpenAI-compatible client controls.  Cherry Studio may send any
@@ -308,10 +325,22 @@ class UsageInfo(BaseModel):
     total_tokens: int = 0
 
 
+class ToolCallFunction(BaseModel):
+    name: str
+    arguments: str
+
+
+class ToolCall(BaseModel):
+    id: str
+    type: str = "function"
+    function: ToolCallFunction
+
+
 class AssistantMessage(BaseModel):
     role: str = "assistant"
     content: str = ""
     reasoning_content: Optional[str] = None
+    tool_calls: Optional[List[ToolCall]] = None
 
 
 class ChatCompletionResponseChoice(BaseModel):
@@ -330,10 +359,18 @@ class ChatCompletionResponse(BaseModel):
     system_fingerprint: Optional[str] = "fp_rkllm_vision"
 
 
+class DeltaToolCall(BaseModel):
+    index: int
+    id: Optional[str] = None
+    type: Optional[str] = None
+    function: Optional[Dict[str, Any]] = None
+
+
 class DeltaMessage(BaseModel):
     role: Optional[str] = None
     content: Optional[str] = None
     reasoning_content: Optional[str] = None
+    tool_calls: Optional[List[DeltaToolCall]] = None
 
 
 class ChatCompletionStreamChoice(BaseModel):
@@ -349,6 +386,197 @@ class ChatCompletionStreamResponse(BaseModel):
     model: str
     choices: List[ChatCompletionStreamChoice]
     system_fingerprint: Optional[str] = "fp_rkllm_vision"
+
+
+# ==================== Tool-calling bridge ====================
+def _partial_suffix_len(text: str, marker: str) -> int:
+    """Return the length of a trailing prefix of ``marker`` in ``text``."""
+    for size in range(min(len(text), len(marker) - 1), 0, -1):
+        if marker.startswith(text[-size:]):
+            return size
+    return 0
+
+
+def parse_tool_call_payload(text: str) -> Optional[Dict[str, Any]]:
+    """Parse one ``<tool_call>`` body into OpenAI function-call arguments."""
+    payload = text.strip()
+    if not payload:
+        return None
+
+    data = None
+    try:
+        data = json.loads(payload)
+    except Exception:
+        data = None
+
+    if isinstance(data, dict):
+        function = data.get("function") if isinstance(data.get("function"), dict) else {}
+        name = data.get("name") or function.get("name")
+        arguments = data.get("arguments", function.get("arguments", {}))
+        if name:
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except Exception:
+                    arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            return {"name": str(name), "arguments": arguments}
+
+    match = re.search(r"<function=([^\s>]+)>(.*?)</function>", payload, re.S)
+    if match:
+        arguments: Dict[str, Any] = {}
+        for key, value in re.findall(
+            r"<parameter=([^\s>]+)>(.*?)</parameter>", match.group(2), re.S
+        ):
+            arguments[key.strip()] = value.strip()
+        return {"name": match.group(1).strip(), "arguments": arguments}
+
+    return None
+
+
+class ToolCallStreamParser:
+    """Hold back ``<tool_call>`` blocks while streaming normal text."""
+
+    START = "<tool_call"
+    END = "</tool_call>"
+
+    def __init__(self, text_parser: ThinkingStreamParser):
+        self.text_parser = text_parser
+        self._buffer = ""
+        self._in_tool = False
+        self._tool_text = ""
+
+    def _emit(self, text: str, deltas: List[OutputDelta]) -> None:
+        if text:
+            deltas.extend(self.text_parser.feed(text))
+
+    def feed(self, text: str) -> List[OutputDelta]:
+        if not text:
+            return []
+        self._buffer += text
+        deltas: List[OutputDelta] = []
+
+        while self._buffer:
+            if self._in_tool:
+                end = self._buffer.find(self.END)
+                if end < 0:
+                    keep = _partial_suffix_len(self._buffer, self.END)
+                    emit = self._buffer[:-keep] if keep else self._buffer
+                    self._tool_text += emit
+                    self._buffer = self._buffer[-keep:] if keep else ""
+                    return deltas
+                self._tool_text += self._buffer[:end]
+                self._buffer = self._buffer[end + len(self.END):]
+                self._in_tool = False
+                if self._buffer.startswith("\n"):
+                    self._buffer = self._buffer[1:]
+                continue
+
+            start = self._buffer.find(self.START)
+            if start < 0:
+                keep = _partial_suffix_len(self._buffer, self.START)
+                emit = self._buffer[:-keep] if keep else self._buffer
+                self._emit(emit, deltas)
+                self._buffer = self._buffer[-keep:] if keep else ""
+                return deltas
+
+            self._emit(self._buffer[:start], deltas)
+            self._buffer = self._buffer[start + len(self.START):]
+            self._in_tool = True
+            if self._buffer.startswith(">"):
+                self._buffer = self._buffer[1:]
+        return deltas
+
+    def finish(self) -> tuple[List[OutputDelta], List[Dict[str, Any]]]:
+        deltas: List[OutputDelta] = []
+        tools: List[Dict[str, Any]] = []
+
+        if self._tool_text.strip():
+            parsed = parse_tool_call_payload(self._tool_text)
+            if parsed:
+                tools.append(parsed)
+        self._in_tool = False
+        self._tool_text = ""
+
+        self._emit(self._buffer, deltas)
+        self._buffer = ""
+        deltas.extend(self.text_parser.finish())
+        return deltas, tools
+
+
+def tool_calling_available() -> bool:
+    return str(os.environ.get("RKLLM_TOOL_CALLING", "true")).lower() not in {
+        "0", "false", "no", "off"
+    }
+
+
+def tool_mode(tool_choice: Any) -> str:
+    if isinstance(tool_choice, dict):
+        return "required"
+    if isinstance(tool_choice, str):
+        mode = tool_choice.lower()
+        if mode in {"none", "required", "auto"}:
+            return mode
+    return "auto"
+
+
+def forced_tool_name(tool_choice: Any) -> Optional[str]:
+    if isinstance(tool_choice, dict):
+        function = tool_choice.get("function") or {}
+        if isinstance(function, dict):
+            return function.get("name")
+    return None
+
+
+def tool_calling_requested(request: "ChatCompletionRequest") -> bool:
+    return bool(request.tools) and tool_calling_available() and tool_mode(request.tool_choice) != "none"
+
+
+def make_response_tool_calls(raw_calls: List[Dict[str, Any]]) -> List["ToolCall"]:
+    calls: List["ToolCall"] = []
+    for item in raw_calls:
+        calls.append(
+            ToolCall(
+                id="call_" + uuid.uuid4().hex[:24],
+                type="function",
+                function=ToolCallFunction(
+                    name=str(item.get("name", "")),
+                    arguments=json.dumps(item.get("arguments", {}), ensure_ascii=False),
+                ),
+            )
+        )
+    return calls
+
+
+def tool_prompt_instruction(tools: Optional[List["Tool"]], tool_choice: Any = None) -> str:
+    definitions = []
+    for tool in tools or []:
+        data = tool.model_dump(exclude_none=True) if hasattr(tool, "model_dump") else tool.dict(exclude_none=True)
+        if data.get("type", "function") == "function" and data.get("function"):
+            function = dict(data["function"])
+            function.pop("strict", None)
+            definitions.append(function)
+    if not definitions:
+        return ""
+
+    instruction = (
+        "TOOL CALLING IS REQUIRED WHEN A TOOL CAN ANSWER THE USER. "
+        "Call only the tools listed below. Respond with ONLY one line in exactly this format:\n"
+        '<tool_call>{"name":"tool_name","arguments":{"param":"value"}}</tool_call>\n'
+        'Replace "param" and "value" with the actual argument names and values from '
+        "the tool definition. The arguments value must be a non-empty JSON object "
+        "whenever the tool has parameters. Do not answer in prose instead of calling "
+        "a tool. After receiving tool results, either call another tool or answer normally.\n"
+        "Tools (JSON):\n"
+        + json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
+    )
+    forced = forced_tool_name(tool_choice)
+    if forced:
+        instruction += f" You must call the tool {forced!r} now."
+    elif tool_mode(tool_choice) == "required":
+        instruction += " You must call at least one tool now."
+    return instruction
 
 
 # ==================== Official RKNN v2 C API structures ====================
@@ -923,7 +1151,7 @@ class RKLLMCallback(ctypes.Structure):
 
 
 class InferenceState:
-    def __init__(self, thinking: bool = False, qwen35: bool = False):
+    def __init__(self, thinking: bool = False, qwen35: bool = False, tools_enabled: bool = False):
         self.text_queue: List[OutputDelta] = []
         self.full_response = ""
         self.reasoning_response = ""
@@ -936,21 +1164,29 @@ class InferenceState:
             thinking, ("<|im_start|>", "<|im_end|>", "<|endoftext|>") if qwen35 else ()
         )
         self.parser.in_thinking = thinking and qwen35
+        self.tool_parser = ToolCallStreamParser(self.parser) if tools_enabled else None
+        self.tool_calls: List[Dict[str, Any]] = []
         self.native_prompt_tokens: Optional[int] = None
         self.native_completion_tokens: Optional[int] = None
         self.saw_generated_token = False
         self.native_limit = 0
 
+    def _record(self, delta: OutputDelta) -> None:
+        self.text_queue.append(delta)
+        if delta.channel == "reasoning_content":
+            self.reasoning_response += delta.text
+        else:
+            self.full_response += delta.text
+
     def append_runtime_text(self, text: str) -> None:
         for marker in ("<｜end▁of▁sentence｜>", "<|endoftext|>", "<|im_end|>", "<turn|>"):
             if marker not in self.parser.stop_markers:
                 text = text.replace(marker, "")
-        for delta in self.parser.feed(text):
-            self.text_queue.append(delta)
-            if delta.channel == "reasoning_content":
-                self.reasoning_response += delta.text
-            else:
-                self.full_response += delta.text
+        deltas = (
+            self.tool_parser.feed(text) if self.tool_parser else self.parser.feed(text)
+        )
+        for delta in deltas:
+            self._record(delta)
 
     def finish_output(self) -> None:
         if not self.parser.stopped and (
@@ -959,12 +1195,13 @@ class InferenceState:
                 and self.native_completion_tokens >= self.native_limit)
         ):
             self.finish_reason = "length"
-        for delta in self.parser.finish():
-            self.text_queue.append(delta)
-            if delta.channel == "reasoning_content":
-                self.reasoning_response += delta.text
-            else:
-                self.full_response += delta.text
+        if self.tool_parser:
+            deltas, tools = self.tool_parser.finish()
+            self.tool_calls.extend(tools)
+        else:
+            deltas = self.parser.finish()
+        for delta in deltas:
+            self._record(delta)
 
 
 request_states: Dict[str, InferenceState] = {}
@@ -1297,6 +1534,8 @@ def load_image(url: str) -> bytes:
 
 
 def message_parts(message: Message) -> Tuple[str, Optional[str], Optional[str]]:
+    if message.content is None:
+        return "", None, None
     if isinstance(message.content, str):
         return message.content, None, None
     text_parts = []
@@ -1322,11 +1561,17 @@ def message_parts(message: Message) -> Tuple[str, Optional[str], Optional[str]]:
     return "".join(text_parts), image_url, audio_data
 
 
-def build_prompt(messages: List[Message], thinking: bool = False) -> Tuple[str, Optional[str], Optional[str]]:
+def build_prompt(
+    messages: List[Message],
+    thinking: bool = False,
+    tools: Optional[List[Tool]] = None,
+    tool_choice: Any = None,
+) -> Tuple[str, Optional[str], Optional[str]]:
     prompt_parts = []
     image_url = None
     turns = []
     audio_data = None
+    instruction = tool_prompt_instruction(tools, tool_choice)
     for message in messages:
         text, message_image, message_audio = message_parts(message)
         if message_audio is not None:
@@ -1339,13 +1584,44 @@ def build_prompt(messages: List[Message], thinking: bool = False) -> Tuple[str, 
                 raise ValueError("Only one image is supported per request")
             image_url = message_image
             text = "<image>" + text
-        turns.append((message.role, text))
+        if message.role == "assistant" and message.tool_calls:
+            call_lines = []
+            for call in message.tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function") if isinstance(call.get("function"), dict) else {}
+                name = function.get("name") or call.get("name")
+                arguments = function.get("arguments", call.get("arguments", {}))
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except Exception:
+                        arguments = {"raw": arguments}
+                if name:
+                    call_lines.append(
+                        "<tool_call>"
+                        + json.dumps({"name": name, "arguments": arguments}, ensure_ascii=False)
+                        + "</tool_call>"
+                    )
+            if call_lines:
+                tool_text = "\n".join(call_lines)
+                text = (text + "\n" + tool_text) if text else tool_text
+        if message.role == "tool":
+            label = message.name or message.tool_call_id or "tool"
+            text = f"Tool result ({label}): {text}"
+        turn_role = "user" if message.role == "tool" else message.role
+        turns.append((turn_role, text))
         if message.role == "system":
             prompt_parts.append(f"System: {text}\n")
         elif message.role == "assistant":
             prompt_parts.append(f"Assistant: {text}\n")
         else:
-            prompt_parts.append(f"Human: {text}\n")
+            prompt_parts.append(f"{text}\n")
+    if instruction:
+        if config.model_family == "gemma4" or is_qwen35(config.llm_model_path):
+            turns.append(("system", instruction))
+        else:
+            prompt_parts.append(f"System: {instruction}\n\n")
     if config.model_family == "gemma4" and turns:
         # Native auto-parsing is disabled for Gemma4. Render complete turns
         # here so system instructions and assistant history retain their roles.
@@ -1457,15 +1733,18 @@ def openai_chunk(
     content: Optional[str] = None,
     reasoning_content: Optional[str] = None,
     role: Optional[str] = None,
+    tool_calls: Optional[List[DeltaToolCall]] = None,
     finish_reason: Optional[str] = None,
 ) -> str:
-    delta_data: Dict[str, str] = {}
+    delta_data: Dict[str, Any] = {}
     if role is not None:
         delta_data["role"] = role
     if content is not None:
         delta_data["content"] = content
     if reasoning_content is not None:
         delta_data["reasoning_content"] = reasoning_content
+    if tool_calls is not None:
+        delta_data["tool_calls"] = [call.model_dump() for call in tool_calls]
     chunk = ChatCompletionStreamResponse(
         id=request_id,
         created=created,
@@ -1537,11 +1816,28 @@ async def stream_completion(request: ChatCompletionRequest, request_id: str, cre
                     if error:
                         yield f"data: {json.dumps({'error': {'message': error}})}\n\n"
                     else:
+                        tool_calls = make_response_tool_calls(state.tool_calls)
+                        for index, call in enumerate(tool_calls):
+                            yield openai_chunk(
+                                request_id,
+                                created,
+                                request.model,
+                                tool_calls=[
+                                    DeltaToolCall(
+                                        index=index,
+                                        id=call.id,
+                                        type=call.type,
+                                        function=call.function.model_dump(),
+                                    )
+                                ],
+                            )
                         yield openai_chunk(
                             request_id,
                             created,
                             request.model,
-                            finish_reason=state.finish_reason,
+                            finish_reason=(
+                                "tool_calls" if tool_calls else state.finish_reason
+                            ),
                         )
                     yield "data: [DONE]\n\n"
                     break
@@ -1679,6 +1975,7 @@ async def list_models():
                 + (["audio"] if config.audio_model_path else [])
                 + (["reasoning"] if reasoning_supported else [])
                 + (["thinking"] if thinking_supported else [])
+                + (["tools"] if tool_calling_available() else [])
             ),
             "input_modalities": ["text", "image"] + (["audio"] if config.audio_model_path else []),
             "output_modalities": ["text"],
@@ -1699,8 +1996,11 @@ async def create_chat_completion(request: ChatCompletionRequest):
     if runtime is None:
         raise HTTPException(status_code=503, detail="VLM runtime is not initialized")
     thinking = thinking_enabled(request)
+    active_tools = request.tools if tool_calling_requested(request) else None
     try:
-        prompt, image_url, audio_data = build_prompt(request.messages, thinking)
+        prompt, image_url, audio_data = build_prompt(
+            request.messages, thinking, active_tools, request.tool_choice
+        )
         if audio_data is not None:
             try:
                 decode_wav(base64.b64decode(audio_data, validate=True))
@@ -1712,13 +2012,16 @@ async def create_chat_completion(request: ChatCompletionRequest):
     reserve_request_slot()
     request_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     created = int(time.time())
-    request_states[request_id] = InferenceState(thinking, runtime.llm.qwen35)
+    request_states[request_id] = InferenceState(
+        thinking, runtime.llm.qwen35, bool(active_tools)
+    )
     logger.info(
-        "[%s] request accepted: stream=%s messages=%s image=%s model=%s",
+        "[%s] request accepted: stream=%s messages=%s image=%s tools=%s model=%s",
         request_id,
         request.stream,
         len(request.messages),
         bool(image_url),
+        bool(active_tools),
         request.model,
     )
 
@@ -1758,6 +2061,7 @@ async def create_chat_completion(request: ChatCompletionRequest):
         completion_tokens = state.native_completion_tokens
         if completion_tokens is None:
             completion_tokens = estimate_tokens(state.full_response + state.reasoning_response)
+        tool_calls = make_response_tool_calls(state.tool_calls)
         return ChatCompletionResponse(
             id=request_id,
             created=created,
@@ -1766,14 +2070,17 @@ async def create_chat_completion(request: ChatCompletionRequest):
                 ChatCompletionResponseChoice(
                     index=0,
                     message=AssistantMessage(
-                        content=state.full_response,
+                        content="" if tool_calls else state.full_response,
                         **(
                             {"reasoning_content": state.reasoning_response}
                             if state.reasoning_response
                             else {}
                         ),
+                        **({"tool_calls": tool_calls} if tool_calls else {}),
                     ),
-                    finish_reason=state.finish_reason,
+                    finish_reason=(
+                        "tool_calls" if tool_calls else state.finish_reason
+                    ),
                 )
             ],
             usage=UsageInfo(
