@@ -297,7 +297,7 @@ def model_supports_thinking(model_name: str) -> bool:
 
 def runtime_max_tokens(model_name: str, requested: int, thinking: bool) -> int:
     """Reserve hidden generation room for reasoning-only model artifacts."""
-    if model_supports_reasoning(model_name):
+    if model_supports_reasoning(model_name) and (thinking or not model_supports_thinking(model_name)):
         # Reasoning tokens must not consume the visible answer budget. This
         # also covers DeepSeek-R1 conversions that ignore enable_thinking.
         return min(4096, requested + max(512, requested * 2))
