@@ -1117,9 +1117,11 @@ def build_prompt(
             instruction = (
                 "TOOL CALLING IS REQUIRED WHEN A TOOL CAN ANSWER THE USER. "
                 "Call only the tools listed below. Respond with ONLY one line in exactly this format:\n"
-                '<tool_call>{"name":"tool_name","arguments":{}}</tool_call>\n'
-                "The arguments value must be a JSON object. Do not answer in prose instead of "
-                "calling a tool. After receiving tool results, either call another tool or answer normally.\n"
+                '<tool_call>{"name":"tool_name","arguments":{"param":"value"}}</tool_call>\n'
+                'Replace "param" and "value" with the actual argument names and values from '
+                "the tool definition. The arguments value must be a non-empty JSON object "
+                "whenever the tool has parameters. Do not answer in prose instead of calling "
+                "a tool. After receiving tool results, either call another tool or answer normally.\n"
                 "Tools (JSON):\n"
                 + json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
             )
