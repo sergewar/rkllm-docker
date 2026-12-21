@@ -549,7 +549,19 @@ def make_response_tool_calls(raw_calls: List[Dict[str, Any]]) -> List["ToolCall"
     return calls
 
 
-def tool_prompt_instruction(tools: Optional[List["Tool"]], tool_choice: Any = None) -> str:
+def tool_prompt_instruction(
+    tools: Optional[List["Tool"]],
+    tool_choice: Any = None,
+    has_tool_results: bool = False,
+) -> str:
+    if has_tool_results:
+        return (
+            "A tool result has already been provided for the current user request. "
+            "Use it to answer the user now. Respond in normal prose. "
+            "Do not emit another <tool_call> unless the user asked for a new action "
+            "that needs a different tool."
+        )
+
     definitions = []
     for tool in tools or []:
         data = tool.model_dump(exclude_none=True) if hasattr(tool, "model_dump") else tool.dict(exclude_none=True)
@@ -567,7 +579,7 @@ def tool_prompt_instruction(tools: Optional[List["Tool"]], tool_choice: Any = No
         'Replace "param" and "value" with the actual argument names and values from '
         "the tool definition. The arguments value must be a non-empty JSON object "
         "whenever the tool has parameters. Do not answer in prose instead of calling "
-        "a tool. After receiving tool results, either call another tool or answer normally.\n"
+        "a tool.\n"
         "Tools (JSON):\n"
         + json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
     )
@@ -1571,7 +1583,8 @@ def build_prompt(
     image_url = None
     turns = []
     audio_data = None
-    instruction = tool_prompt_instruction(tools, tool_choice)
+    has_tool_results = any(message.role == "tool" for message in messages)
+    instruction = tool_prompt_instruction(tools, tool_choice, has_tool_results)
     for message in messages:
         text, message_image, message_audio = message_parts(message)
         if message_audio is not None:
