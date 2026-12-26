@@ -7,7 +7,7 @@ This server uses Rockchip's official runtime APIs directly:
 * librknnrt.so runs the vision encoder and optional Gemma4 audio encoder.
 * librkllmrt.so runs the multimodal RKLLM model.
 
-The ctypes structures below match the RKLLM v1.3.1 runtime; no
+The ctypes structures below match the RKLLM v2.0.0 runtime; no
 project-specific runtime wrapper is required.
 """
 
@@ -309,7 +309,9 @@ class ChatCompletionRequest(BaseModel):
     stop: Optional[List[str]] = None
     tools: Optional[List[Tool]] = None
     tool_choice: Optional[Any] = None
-    max_context_len: Optional[int] = Field(2048, ge=512, le=8192)
+    # RKLLM 2.0.0 removed the conversion-time context limit; the runtime
+    # enforces the model's own limit when max_context_len is applied at init.
+    max_context_len: Optional[int] = Field(2048, ge=512, le=32768)
     rknn_core_num: Optional[int] = Field(3, ge=1, le=4)
     # Common OpenAI-compatible client controls.  Cherry Studio may send any
     # of these when its reasoning/thinking control is enabled.
@@ -962,11 +964,11 @@ class RKNNAudioEncoder(RKNNImageEncoder):
                 self.lib.rknn_outputs_release(self.ctx, 1, outputs)
 
 
-# ==================== Official RKLLM v1.3.1 C API structures ====================
+# ==================== Official RKLLM v2.0.0 C API structures ====================
 #
-# Match Rockchip's upstream C API layout. v1.3.0 changed the ABI from
-# v1.2.3: RKLLMParam gained ignore_eos_token and no longer contains the image
-# marker strings; those strings now belong to the multimodal image input.
+# Match Rockchip's upstream C API layout. v2.0.0 added enabled_cpus_order to
+# RKLLMExtendParam, position_ids/n_position_ids to RKLLMInput, and
+# save_checkpoint to RKLLMInferParam (RKLLMCheckpointParam).
 class RKLLMExtendParam(ctypes.Structure):
     _fields_ = [
         ("base_domain_id", ctypes.c_int32),
@@ -975,7 +977,8 @@ class RKLLMExtendParam(ctypes.Structure):
         ("enabled_cpus_mask", ctypes.c_uint32),
         ("n_batch", ctypes.c_uint8),
         ("use_cross_attn", ctypes.c_int8),
-        ("reserved", ctypes.c_uint8 * 104),
+        ("enabled_cpus_order", ctypes.c_uint8 * 8),
+        ("reserved", ctypes.c_uint8 * 96),
     ]
 
 
@@ -1043,7 +1046,7 @@ class RKLLMVideoInput(ctypes.Structure):
 
 
 class RKLLMAudioInput(ctypes.Structure):
-    # Required by the 1.3.1 input ABI, including for text/image-only models.
+    # Required by the 2.0.0 input ABI, including for text/image-only models.
     _fields_ = [
         ("audio_embed", ctypes.POINTER(ctypes.c_float)),
         ("n_audio_tokens", ctypes.c_size_t),
@@ -1078,6 +1081,8 @@ class RKLLMInput(ctypes.Structure):
         ("enable_thinking", ctypes.c_bool),
         ("input_type", ctypes.c_int),
         ("input_data", RKLLMInputUnion),
+        ("position_ids", ctypes.POINTER(ctypes.c_int32)),
+        ("n_position_ids", ctypes.c_size_t),
     ]
 
 
@@ -1096,12 +1101,23 @@ class RKLLMSamplingParam(ctypes.Structure):
     ]
 
 
+class RKLLMCheckpointParam(ctypes.Structure):
+    """In-memory checkpoint prefix reuse policy introduced by RKLLM v2.0.0."""
+    _fields_ = [
+        ("checkpoint_start_pos", ctypes.c_int64),
+        ("checkpoint_interval", ctypes.c_int64),
+        ("max_checkpoint_count", ctypes.c_int64),
+        ("checkpoint_tail_overwrite", ctypes.c_bool),
+    ]
+
+
 class RKLLMInferParam(ctypes.Structure):
     _fields_ = [
         ("mode", ctypes.c_int),
         ("lora_params", ctypes.c_void_p),
         ("prompt_cache_params", ctypes.c_void_p),
         ("sampling_params", ctypes.POINTER(RKLLMSamplingParam)),
+        ("save_checkpoint", ctypes.POINTER(RKLLMCheckpointParam)),
         ("keep_history", ctypes.c_int),
         ("max_new_tokens", ctypes.c_int32),
     ]
@@ -1224,7 +1240,7 @@ runtime = None
 
 
 class RKLLMRuntime:
-    """Direct wrapper around the official RKLLM v1.3.1 runtime."""
+    """Direct wrapper around the official RKLLM v2.0.0 runtime."""
 
     RKLLM_INPUT_PROMPT = 0
     RKLLM_INPUT_MULTIMODAL = 3
@@ -1412,6 +1428,7 @@ class RKLLMRuntime:
         infer_params.mode = self.RKLLM_INFER_GENERATE
         infer_params.lora_params = None
         infer_params.prompt_cache_params = None
+        infer_params.save_checkpoint = None
         sampling_params = RKLLMSamplingParam()
         sampling_params.top_k = top_k or self.config.default_top_k
         sampling_params.top_p = top_p if top_p is not None else self.config.default_top_p
