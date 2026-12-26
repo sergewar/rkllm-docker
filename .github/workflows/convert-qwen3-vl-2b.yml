@@ -1,0 +1,93 @@
+name: Convert Qwen3-VL-2B for RKLLM 2.0.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      hf_model:
+        description: Source Hugging Face model ID
+        required: true
+        default: Qwen/Qwen3-VL-2B-Instruct
+      quantized_dtype:
+        description: RKLLM 2.0.0 quantization type
+        required: true
+        default: w4a16_g128
+      publish_to:
+        description: Where to publish the converted .rkllm file
+        required: true
+        type: choice
+        options: [release, huggingface]
+        default: release
+      hf_repo:
+        description: Target HF repo (used when publish_to=huggingface)
+        required: false
+        default: sergewar/Qwen3-VL-2B-Instruct-RKLLM-v2.0.0
+
+permissions:
+  contents: write
+
+concurrency:
+  group: convert-qwen3-vl-2b
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Convert language model with RKLLM Toolkit 2.0.0
+        env:
+          PYTHON: python3
+          WORKDIR: ${{ github.workspace }}/.convert-qwen3-vl-2b
+          HF_MODEL: ${{ inputs.hf_model }}
+          QUANTIZED_DTYPE: ${{ inputs.quantized_dtype }}
+          TARGET_PLATFORM: rk3576
+          NUM_NPU_CORE: "2"
+          OUTPUT_NAME: Qwen3-VL-2B-Instruct_RK3576_${{ inputs.quantized_dtype }}.rkllm
+          OUTPUT_DIR: ${{ github.workspace }}/.convert-qwen3-vl-2b/output
+        run: bash scripts/convert_qwen3_vl_2b_2.0.0.sh
+
+      - name: Publish to Hugging Face
+        if: inputs.publish_to == 'huggingface'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: ${{ inputs.hf_repo }}
+          OUTPUT_DIR: ${{ github.workspace }}/.convert-qwen3-vl-2b/output
+          OUTPUT_NAME: Qwen3-VL-2B-Instruct_RK3576_${{ inputs.quantized_dtype }}.rkllm
+        run: |
+          test -n "$HF_TOKEN" || { echo "HF_TOKEN secret is required"; exit 1; }
+          python -m pip install --disable-pip-version-check -q huggingface_hub
+          python -c "
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ['HF_TOKEN'])
+          api.create_repo(os.environ['HF_REPO'], repo_type='model', exist_ok=True)
+          for suffix in ('', '.sha256'):
+              api.upload_file(
+                  path_or_fileobj=os.path.join(os.environ['OUTPUT_DIR'], os.environ['OUTPUT_NAME'] + suffix),
+                  path_in_repo='v2.0.0/RK3576/' + os.environ['OUTPUT_NAME'] + suffix,
+                  repo_id=os.environ['HF_REPO'],
+                  repo_type='model',
+              )
+          print('Uploaded to', os.environ['HF_REPO'])
+          "
+
+      - name: Publish as draft GitHub Release asset
+        if: inputs.publish_to == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPUT_DIR: ${{ github.workspace }}/.convert-qwen3-vl-2b/output
+          OUTPUT_NAME: Qwen3-VL-2B-Instruct_RK3576_${{ inputs.quantized_dtype }}.rkllm
+          TAG: rkllm-2.0.0-models
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --draft --title "RKLLM 2.0.0 converted models" \
+              --notes "Models reconverted with rkllm-toolkit 2.0.0 for RKLLM Runtime 2.0.0."
+          gh release upload "$TAG" \
+            "$OUTPUT_DIR/$OUTPUT_NAME" \
+            "$OUTPUT_DIR/$OUTPUT_NAME.sha256" \
+            --clobber
