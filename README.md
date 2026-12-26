@@ -35,8 +35,16 @@ This is a personal testing project, not a production inference platform.
 
 ## Bundled Versions
 
-- RKLLM runtime: `v1.3.1`
+- RKLLM runtime: `v2.0.0`
 - RKNN Runtime and Toolkit Lite 2 wheel: `v2.5.0`
+
+RKLLM v2.0.0 removed the conversion-time context length limit; the serving
+context is selected at server startup with `--max_context_len`, up to the
+model's own context limit. It also adds `enabled_cpus_order`
+in `RKLLMExtendParam`, external `position_ids` in `RKLLMInput`, and
+`save_checkpoint` in `RKLLMInferParam` for checkpoint-based prefix reuse on
+supported linear-attention models. The included FastAPI servers use zeroed
+checkpoint/position fields and keep the 1.3.x request flow.
 
 RKNN 2.5.0 was checked on RK3576 and RK3588 with Qwen3-VL vision encoders
 exported by Toolkit2 2.3.2 and 2.5.0. Numerical encoder checks, Lite2 inference,
@@ -239,7 +247,7 @@ Toolkit versions are recorded in every model definition and model card:
   2.5.0; the 4B encoders use 2.3.2. Both were validated with RKNN runtimes
   2.3.2 and 2.5.0. Their published benchmark numbers were measured with 2.3.2.
 
-The FastAPI servers use the bundled runtime's 1.3.1 C API layout for all model
+The FastAPI servers use the bundled runtime's 2.0.0 C API layout for all model
 files. A model's conversion-toolkit version stays recorded separately; loading
 an older export does not select an older C API layout. Keep the original
 conversion-toolkit version in each model definition.
@@ -251,7 +259,7 @@ ghcr.io/hanzo-huang/rkllm-docker/vlm/qwen3.5-2b:rk3576-w4a16-g128
 ```
 
 Model image tags use `<platform>-<quantization>`; runtime environment tags use
-the RKLLM runtime version, currently `1.3.1`.
+the RKLLM runtime version, currently `2.0.0`.
 
 Model licenses and usage restrictions are determined by their original authors. Review them before deployment or redistribution.
 

@@ -395,11 +395,12 @@ class RKLLMExtendParam(ctypes.Structure):
         ("enabled_cpus_mask", ctypes.c_uint32),
         ("n_batch", ctypes.c_uint8),
         ("use_cross_attn", ctypes.c_int8),
-        ("reserved", ctypes.c_uint8 * 104),
+        ("enabled_cpus_order", ctypes.c_uint8 * 8),
+        ("reserved", ctypes.c_uint8 * 96),
     ]
 
 class RKLLMParam(ctypes.Structure):
-    """RKLLMParam from the airockchip/rknn-llm v1.3.1 header.
+    """RKLLMParam from the airockchip/rknn-llm v2.0.0 header.
 
     v1.3.0 removed the image marker strings from this structure.  Leaving
     those v1.2.x fields in place shifts ``extend_param`` and makes the runtime
@@ -463,7 +464,7 @@ class RKLLMVideoInput(ctypes.Structure):
     ]
 
 class RKLLMAudioInput(ctypes.Structure):
-    # Required by the 1.3.1 input ABI, including for text/image-only models.
+    # Required by the 2.0.0 input ABI, including for text/image-only models.
     _fields_ = [
         ("audio_embed", ctypes.POINTER(ctypes.c_float)),
         ("n_audio_tokens", ctypes.c_size_t),
@@ -495,7 +496,9 @@ class RKLLMInput(ctypes.Structure):
         ("role", ctypes.c_char_p),
         ("enable_thinking", ctypes.c_bool),
         ("input_type", ctypes.c_int),
-        ("input_data", RKLLMInputUnion)
+        ("input_data", RKLLMInputUnion),
+        ("position_ids", ctypes.POINTER(ctypes.c_int32)),
+        ("n_position_ids", ctypes.c_size_t),
     ]
 
 class RKLLMSamplingParam(ctypes.Structure):
@@ -512,12 +515,22 @@ class RKLLMSamplingParam(ctypes.Structure):
         ("mirostat_eta", ctypes.c_float),
     ]
 
+class RKLLMCheckpointParam(ctypes.Structure):
+    """In-memory checkpoint prefix reuse policy introduced by RKLLM v2.0.0."""
+    _fields_ = [
+        ("checkpoint_start_pos", ctypes.c_int64),
+        ("checkpoint_interval", ctypes.c_int64),
+        ("max_checkpoint_count", ctypes.c_int64),
+        ("checkpoint_tail_overwrite", ctypes.c_bool),
+    ]
+
 class RKLLMInferParam(ctypes.Structure):
     _fields_ = [
         ("mode", ctypes.c_int),
         ("lora_params", ctypes.c_void_p),
         ("prompt_cache_params", ctypes.c_void_p),
         ("sampling_params", ctypes.POINTER(RKLLMSamplingParam)),
+        ("save_checkpoint", ctypes.POINTER(RKLLMCheckpointParam)),
         ("keep_history", ctypes.c_int),
         ("max_new_tokens", ctypes.c_int32),
     ]
@@ -975,6 +988,7 @@ class RKLLMModel:
                 infer_param.lora_params = None
                 infer_param.prompt_cache_params = None
                 infer_param.sampling_params = ctypes.pointer(sampling_params)
+                infer_param.save_checkpoint = None
                 infer_param.keep_history = 0
                 infer_param.max_new_tokens = max_tokens if max_tokens else 0
 

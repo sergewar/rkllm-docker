@@ -3,7 +3,7 @@ FROM python:3.11-slim-bookworm
 
 ARG TARGETARCH
 ARG VERSION=dev
-ARG RKLLM_RUNTIME_VERSION=1.3.1
+ARG RKLLM_RUNTIME_VERSION=2.0.0
 ARG RKNN_RUNTIME_VERSION=2.5.0
 
 LABEL org.opencontainers.image.title="RKLLM runtime" \
