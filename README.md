@@ -54,8 +54,17 @@ under runtimes 2.3.2 and 2.5.0. Existing speed/memory measurements retain their
 original runtime version; they have not been repeated for this upgrade.
 
 The RKLLM Toolkit version used to convert a model is stored in that model's
-env definition and published as `io.rkllm.toolkit.version` on its image. This
-allows models produced by different toolkit versions to coexist.
+env definition and published as `io.rkllm.toolkit.version` on its image.
+**RKLLM Runtime 2.0.0 rejects models converted with older toolkits**
+(`Incompatible model (rkllm-toolkit version: 1.3.1). Please reconvert the model
+with rkllm-toolkit 2.0.0 or later.`). Reconvert the language model with
+`rkllm-toolkit 2.0.0` on x86-64 Linux; the RKNN vision `.rknn` encoder can be
+reused unchanged because RKNN Runtime stays at 2.5.0. Run
+`scripts/convert_qwen3_vl_2b_2.0.0.sh` on x86-64 Linux (Python 3.10–3.12),
+or trigger the **Convert Qwen3-VL-2B for RKLLM 2.0.0** workflow, which runs the
+same conversion on an Ubuntu 24.04 runner and publishes the `.rkllm` file and
+its SHA256 as a draft GitHub Release asset (or to Hugging Face if an `HF_TOKEN`
+secret is configured).
 
 ## Quick Start
 
@@ -248,9 +257,9 @@ Toolkit versions are recorded in every model definition and model card:
   2.3.2 and 2.5.0. Their published benchmark numbers were measured with 2.3.2.
 
 The FastAPI servers use the bundled runtime's 2.0.0 C API layout for all model
-files. A model's conversion-toolkit version stays recorded separately; loading
-an older export does not select an older C API layout. Keep the original
-conversion-toolkit version in each model definition.
+files. The conversion-toolkit version stays recorded separately in each model
+definition; loading a model does not select an older C API layout. With runtime
+2.0.0, only models converted with rkllm-toolkit 2.0.0 or later will load.
 
 Example VLM image:
 
