@@ -66,8 +66,11 @@ copy older `RKLLMParam`/`RKLLMInput`/`RKLLMInferParam` layouts into the server;
 the field offsets are different.
 
 **Toolkit version:** `RKLLM_TOOLKIT_VERSION` records the toolkit used to create
-the `.rkllm` file. It is intentionally kept as a separate, prominent field so
-the conversion version is easy to identify before building an image.
+the `.rkllm` file. RKLLM Runtime 2.0.0 checks this version at `rkllm_init` and
+rejects any `.rkllm` exported with a toolkit older than 2.0.0, so every model
+definition used with this runtime must point to a 2.0.0-converted file. Keep
+`RKLLM_TOOLKIT_VERSION` prominent so the conversion version is easy to identify
+before building an image.
 `MODEL_URL` and `VISION_MODEL_URL` must be direct download URLs, such as
 Hugging Face `/resolve/main/...` URLs. Model binaries are downloaded during
 the image build and are not committed to Git.
