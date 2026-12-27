@@ -244,6 +244,11 @@ New model-image builds remain pending the owner's future Git push.
 
 Toolkit versions are recorded in every model definition and model card:
 
+- **RKLLM Toolkit v2.0.0:** Qwen3-VL-2B-Instruct (VLM, RK3576 W4A16 G128,
+  serving context chosen with `--max_context_len`, 8192 recommended, image size
+  448; vision encoder reused from the 1.3.1 conversion, RKNN Toolkit2 2.5.0).
+  Downloaded from the `rkllm-2.0.0-models` release and reconverted with
+  `scripts/convert_qwen3_vl_2b_2.0.0.sh`.
 - **RKLLM Toolkit v1.2.3:** Gemma 3 4B IT, Qwen2.5 1.5B, Qwen2.5 3B, and Qwen3 4B.
 - **RKLLM Toolkit v1.3.0:** DeepSeek R1 Distill Qwen 1.5B, MiniCPM3 4B,
   MiniCPM4 0.5B, Qwen2 0.5B, Qwen3 1.7B, Llama 3.2 1B/3B,
@@ -251,10 +256,10 @@ Toolkit versions are recorded in every model definition and model card:
 - **RKLLM Toolkit v1.3.1:** MiniCPM5 1B and 2B (text), Qwen3 0.6B (RK3576, export context 8192),
   Gemma 4 E2B IT multimodal (export context 8192),
   Spark-X2.5 1.7B (text-only, context 4096), and
-  Qwen3-VL-2B-Instruct/4B-Instruct (VLM, export context 8192, tested serving
-  context 4096, image size 448). The 2B vision encoders use RKNN Toolkit2
-  2.5.0; the 4B encoders use 2.3.2. Both were validated with RKNN runtimes
-  2.3.2 and 2.5.0. Their published benchmark numbers were measured with 2.3.2.
+  Qwen3-VL-4B-Instruct (VLM, export context 8192, tested serving context 4096,
+  image size 448). The 2B vision encoders use RKNN Toolkit2 2.5.0; the 4B
+  encoders use 2.3.2. Both were validated with RKNN runtimes 2.3.2 and 2.5.0.
+  Their published benchmark numbers were measured with 2.3.2.
 
 The FastAPI servers use the bundled runtime's 2.0.0 C API layout for all model
 files. The conversion-toolkit version stays recorded separately in each model
