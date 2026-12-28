@@ -193,20 +193,48 @@ def parse_tool_call_payload(text: str) -> Optional[Dict[str, Any]]:
 
 
 class ToolCallStreamParser:
-    """Hold back ``<tool_call>`` blocks while streaming normal text."""
+    """Hold back ``<tool_call>`` blocks (or bare tool-call JSON) while streaming."""
 
     START = "<tool_call"
     END = "</tool_call>"
 
-    def __init__(self, text_parser: ThinkingStreamParser):
+    def __init__(self, text_parser: ThinkingStreamParser, allowed_names=None):
         self.text_parser = text_parser
+        self.allowed_names = set(allowed_names or ())
         self._buffer = ""
         self._in_tool = False
         self._tool_text = ""
+        self._json_probe = bool(self.allowed_names)
+        self._json_complete = False
 
     def _emit(self, text: str, deltas: List[OutputDelta]) -> None:
         if text:
             deltas.extend(self.text_parser.feed(text))
+
+    def _resolve_json_probe(self, deltas: List[OutputDelta]) -> bool:
+        """Return True once buffered leading text turned out to be normal prose."""
+        candidate = self._buffer.lstrip()
+        if not candidate.startswith("{"):
+            self._json_probe = False
+            return True
+        try:
+            data = json.loads(candidate)
+        except Exception:
+            if len(candidate) > 2048:
+                self._json_probe = False
+                return True
+            return False
+        function = data.get("function") if isinstance(data, dict) and isinstance(data.get("function"), dict) else {}
+        name = (data.get("name") or function.get("name")) if isinstance(data, dict) else None
+        if name in self.allowed_names:
+            self._json_probe = False
+            self._in_tool = True
+            self._json_complete = True
+            self._tool_text = candidate
+            self._buffer = ""
+            return False
+        self._json_probe = False
+        return True
 
     def feed(self, text: str) -> List[OutputDelta]:
         if not text:
@@ -215,7 +243,7 @@ class ToolCallStreamParser:
         deltas: List[OutputDelta] = []
 
         while self._buffer:
-            if self._in_tool:
+            if self._in_tool and not self._json_complete:
                 end = self._buffer.find(self.END)
                 if end < 0:
                     keep = _partial_suffix_len(self._buffer, self.END)
@@ -232,12 +260,19 @@ class ToolCallStreamParser:
 
             start = self._buffer.find(self.START)
             if start < 0:
-                keep = _partial_suffix_len(self._buffer, self.START)
-                emit = self._buffer[:-keep] if keep else self._buffer
-                self._emit(emit, deltas)
-                self._buffer = self._buffer[-keep:] if keep else ""
+                if self._json_probe and self._resolve_json_probe(deltas):
+                    keep = _partial_suffix_len(self._buffer, self.START)
+                    emit = self._buffer[:-keep] if keep else self._buffer
+                    self._emit(emit, deltas)
+                    self._buffer = self._buffer[-keep:] if keep else ""
+                elif not self._json_probe:
+                    keep = _partial_suffix_len(self._buffer, self.START)
+                    emit = self._buffer[:-keep] if keep else self._buffer
+                    self._emit(emit, deltas)
+                    self._buffer = self._buffer[-keep:] if keep else ""
                 return deltas
 
+            self._json_probe = False
             self._emit(self._buffer[:start], deltas)
             self._buffer = self._buffer[start + len(self.START):]
             self._in_tool = True
@@ -254,7 +289,9 @@ class ToolCallStreamParser:
             if parsed:
                 tools.append(parsed)
         self._in_tool = False
+        self._json_complete = False
         self._tool_text = ""
+        self._json_probe = False
 
         self._emit(self._buffer, deltas)
         self._buffer = ""
@@ -724,7 +761,7 @@ class OllamaGenerateRequest(BaseModel):
 # ==================== Global State Management ====================
 class RequestState:
     """State management for individual requests"""
-    def __init__(self, request_id: str, thinking: bool = False, tools_enabled: bool = False):
+    def __init__(self, request_id: str, thinking: bool = False, tools_enabled: bool = False, tool_definitions=None):
         self.request_id = request_id
         self.text_queue: List[OutputDelta] = []
         self.state = -1
@@ -734,7 +771,9 @@ class RequestState:
         self.reasoning_response = ""
         self.finish_reason = "stop"
         self.parser = ThinkingStreamParser(thinking)
-        self.tool_parser = ToolCallStreamParser(self.parser) if tools_enabled else None
+        self.tool_parser = (
+            ToolCallStreamParser(self.parser, collect_tool_names(tool_definitions)) if tools_enabled else None
+        )
         self.tool_calls: List[Dict[str, Any]] = []
         self.error = None
         self.start_time = time.time()
@@ -1074,6 +1113,21 @@ def tool_calling_requested(request: "ChatCompletionRequest") -> bool:
     return bool(request.tools) and tool_calling_available() and tool_mode(request.tool_choice) != "none"
 
 
+def collect_tool_names(definitions) -> set:
+    names = set()
+    for tool in definitions or []:
+        data = (
+            tool.model_dump(exclude_none=True)
+            if hasattr(tool, "model_dump")
+            else tool.dict(exclude_none=True) if hasattr(tool, "dict") else tool
+        )
+        function = data.get("function") if isinstance(data, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if name:
+            names.add(str(name))
+    return names
+
+
 def make_response_tool_calls(raw_calls: List[Dict[str, Any]]) -> List[ToolCall]:
     calls: List[ToolCall] = []
     for item in raw_calls:
@@ -1191,7 +1245,9 @@ def build_prompt(
 
     if tools:
         instruction = ""
-        has_tool_results = any(msg.role == 'tool' for msg in messages)
+        # Only tool results from the current turn should suppress new calls.
+        last_user = max((i for i, msg in enumerate(messages) if msg.role == 'user'), default=-1)
+        has_tool_results = any(msg.role == 'tool' for msg in messages[last_user + 1:])
         if has_tool_results:
             instruction = (
                 "A tool result has already been provided for the current user request. "
@@ -1359,7 +1415,7 @@ def process_chat_completion(request: ChatCompletionRequest, request_id: str) -> 
         enable_thinking = True
     active_tools = request.tools if tool_calling_requested(request) else None
     req_state = RequestState(
-        request_id, thinking=enable_thinking, tools_enabled=bool(active_tools)
+        request_id, thinking=enable_thinking, tools_enabled=bool(active_tools), tool_definitions=active_tools
     )
     request_states[request_id] = req_state
 
