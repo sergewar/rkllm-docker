@@ -1090,6 +1090,48 @@ def make_response_tool_calls(raw_calls: List[Dict[str, Any]]) -> List[ToolCall]:
     return calls
 
 
+def strip_code_mode_catalog(text: str) -> str:
+    """Remove OpenCode's Code Mode JS catalog from system text."""
+    if not text:
+        return text
+    cleaned = re.sub(
+        r"<system-update>\s*(?:(?!</system-update>).)*?# Code Mode\b.*?</system-update>\s*",
+        "",
+        text,
+        flags=re.DOTALL,
+    )
+    marker = "# Code Mode\n\nThe tools and namespaces below"
+    if marker in cleaned:
+        start = cleaned.index(marker)
+        end = cleaned.find("\n<system-update>", start)
+        cleaned = cleaned[:start] + (cleaned[end + 1:] if end != -1 else "")
+    cleaned = re.sub(r"<system-update>\s*</system-update>\s*", "", cleaned)
+    return cleaned.strip()
+
+
+def compact_tool_definitions(definitions: List[Dict[str, Any]]) -> str:
+    """Render short one-line signatures instead of full JSON tool schemas."""
+    lines = []
+    for function in definitions:
+        name = str(function.get("name") or "")
+        if not name:
+            continue
+        description = " ".join(str(function.get("description") or "").split())[:100]
+        params = function.get("parameters") if isinstance(function.get("parameters"), dict) else {}
+        props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+        required = set(params.get("required") or []) if isinstance(params.get("required"), list) else set()
+        args = ", ".join(
+            f"{key}{'' if key in required else '?'}: "
+            f"{(prop.get('type') if isinstance(prop, dict) else None) or 'any'}"
+            for key, prop in list(props.items())[:8]
+        )
+        line = f"- {name}({args})"
+        if description:
+            line += f": {description}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def build_prompt(
     messages: List[ChatMessage],
     tools: Optional[List[Tool]] = None,
@@ -1101,6 +1143,7 @@ def build_prompt(
     for msg in messages:
         content = message_text(msg.content)
         if msg.role == 'system':
+            content = strip_code_mode_catalog(content)
             prompt += f"System: {content}\n\n"
         elif msg.role == 'user':
             prompt += f"Human: {content}\n"
@@ -1157,11 +1200,11 @@ def build_prompt(
                     "Call only the tools listed below. Respond with ONLY one line in exactly this format:\n"
                     '<tool_call>{"name":"tool_name","arguments":{"param":"value"}}</tool_call>\n'
                     'Replace "param" and "value" with the actual argument names and values from '
-                    "the tool definition. The arguments value must be a non-empty JSON object "
+                    "the tool list. The arguments value must be a non-empty JSON object "
                     "whenever the tool has parameters. Do not answer in prose instead of calling "
                     "a tool.\n"
-                    "Tools (JSON):\n"
-                    + json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))
+                    "Tools:\n"
+                    + compact_tool_definitions(definitions)
                 )
                 forced = forced_tool_name(tool_choice)
                 if forced:
