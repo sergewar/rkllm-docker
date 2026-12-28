@@ -1132,6 +1132,19 @@ def compact_tool_definitions(definitions: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def extra_tool_rules(definitions: List[Dict[str, Any]]) -> str:
+    """Short rules that stop 2B models from copying placeholder args or inventing URLs."""
+    names = {str(function.get("name") or "") for function in definitions}
+    rules = ["Never use the literal key 'param'; use the exact argument names listed after each tool."]
+    if {"search_web", "fetch_url"} <= names:
+        rules.append(
+            "For current or external facts (weather, time, news, prices), call search_web first. "
+            "Use fetch_url only with an exact URL returned by search_web or given by the user; "
+            "never invent or guess a URL."
+        )
+    return "\n".join(rules) + "\n"
+
+
 def build_prompt(
     messages: List[ChatMessage],
     tools: Optional[List[Tool]] = None,
@@ -1203,7 +1216,8 @@ def build_prompt(
                     "the tool list. The arguments value must be a non-empty JSON object "
                     "whenever the tool has parameters. Do not answer in prose instead of calling "
                     "a tool.\n"
-                    "Tools:\n"
+                    + extra_tool_rules(definitions)
+                    + "Tools:\n"
                     + compact_tool_definitions(definitions)
                 )
                 forced = forced_tool_name(tool_choice)
