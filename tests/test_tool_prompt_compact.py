@@ -20,9 +20,20 @@ def load_helpers(path):
         "List": list,
         "Optional": object,
     }
-    names = {"strip_code_mode_catalog", "compact_tool_definitions", "extra_tool_rules"}
+    names = {
+        "strip_code_mode_catalog",
+        "compact_tool_definitions",
+        "extra_tool_rules",
+        "normalize_tool_call_arguments",
+    }
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
+            exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name)
+            and target.id in {"WEATHER_QUERY_PATTERN", "TEMPERATURE_UNIT_PATTERN"}
+            for target in node.targets
+        ):
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
     return namespace
 
@@ -67,6 +78,22 @@ def main():
         assert "search_web first" not in rules(definitions), rel
         web_rules = rules(web_definitions)
         assert "search_web first" in web_rules and "never invent or guess a URL" in web_rules, rel
+        normalize = helpers["normalize_tool_call_arguments"]
+        assert normalize("search_web", {"query": "weather in Vilnius"}) == {
+            "query": "weather in Vilnius in Celsius"
+        }, rel
+        assert normalize("search_web", {"query": "weather in Riga in Fahrenheit"}) == {
+            "query": "weather in Riga in Fahrenheit"
+        }, rel
+        assert normalize("search_web", {"query": "temperature in Omsk in Celsius"}) == {
+            "query": "temperature in Omsk in Celsius"
+        }, rel
+        assert normalize("search_web", {"query": "latest news in Riga"}) == {
+            "query": "latest news in Riga"
+        }, rel
+        assert normalize("fetch_url", {"url": "https://example.com"}) == {
+            "url": "https://example.com"
+        }, rel
         print(f"PASS: {rel}")
     return 0
 

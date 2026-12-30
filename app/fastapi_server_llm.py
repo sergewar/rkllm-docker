@@ -1128,16 +1128,48 @@ def collect_tool_names(definitions) -> set:
     return names
 
 
+WEATHER_QUERY_PATTERN = re.compile(r"\b(weather|temperature|temp|forecast|degrees?|°)\b", re.I)
+TEMPERATURE_UNIT_PATTERN = re.compile(
+    r"\b(celsius|centigrade|fahrenheit|°\s*[cf]|[cf]\s*°)\b", re.I
+)
+
+
+def normalize_tool_call_arguments(name: str, arguments: Any) -> Any:
+    """Bias weather searches toward Celsius-labelled sources.
+
+    SearXNG's top AccuWeather snippets often contain bare Fahrenheit numbers
+    (e.g. "1 AM 45°"), which small models read as Celsius. Adding "in Celsius"
+    promotes sources that state the unit explicitly (Met Office, Yr, BBC).
+    """
+    if name != "search_web" or not isinstance(arguments, dict):
+        return arguments
+    query = arguments.get("query")
+    if not isinstance(query, str):
+        return arguments
+    query = query.strip()
+    if (
+        not query
+        or TEMPERATURE_UNIT_PATTERN.search(query)
+        or not WEATHER_QUERY_PATTERN.search(query)
+    ):
+        return arguments
+    arguments = dict(arguments)
+    arguments["query"] = query + " in Celsius"
+    return arguments
+
+
 def make_response_tool_calls(raw_calls: List[Dict[str, Any]]) -> List[ToolCall]:
     calls: List[ToolCall] = []
     for item in raw_calls:
+        name = str(item.get("name", ""))
+        arguments = normalize_tool_call_arguments(name, item.get("arguments", {}))
         calls.append(
             ToolCall(
                 id="call_" + uuid.uuid4().hex[:24],
                 type="function",
                 function=ToolCallFunction(
-                    name=str(item.get("name", "")),
-                    arguments=json.dumps(item.get("arguments", {}), ensure_ascii=False),
+                    name=name,
+                    arguments=json.dumps(arguments, ensure_ascii=False),
                 ),
             )
         )
