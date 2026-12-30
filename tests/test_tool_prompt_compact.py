@@ -30,8 +30,7 @@ def load_helpers(path):
         if isinstance(node, ast.FunctionDef) and node.name in names:
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
         elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name)
-            and target.id in {"WEATHER_QUERY_PATTERN", "TEMPERATURE_UNIT_PATTERN"}
+            isinstance(target, ast.Name) and target.id.endswith("_PATTERN")
             for target in node.targets
         ):
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
@@ -80,13 +79,28 @@ def main():
         assert "search_web first" in web_rules and "never invent or guess a URL" in web_rules, rel
         normalize = helpers["normalize_tool_call_arguments"]
         assert normalize("search_web", {"query": "weather in Vilnius"}) == {
-            "query": "weather in Vilnius in Celsius"
+            "query": "weather in Vilnius in Celsius BBC Met Office"
         }, rel
         assert normalize("search_web", {"query": "weather in Riga in Fahrenheit"}) == {
             "query": "weather in Riga in Fahrenheit"
         }, rel
+        assert normalize("search_web", {"query": "weather in Riga in F"}) == {
+            "query": "weather in Riga in F"
+        }, rel
         assert normalize("search_web", {"query": "temperature in Omsk in Celsius"}) == {
-            "query": "temperature in Omsk in Celsius"
+            "query": "temperature in Omsk in Celsius BBC Met Office"
+        }, rel
+        assert normalize("search_web", {"query": "what is 32C in Fahrenheit"}) == {
+            "query": "what is 32C in Fahrenheit"
+        }, rel
+        assert normalize("search_web", {"query": "how hot is it in Dubai?"}) == {
+            "query": "how hot is it in Dubai in Celsius BBC Met Office?"
+        }, rel
+        assert normalize("search_web", {"query": "погода в Риге"}) == {
+            "query": "погода в Риге °C"
+        }, rel
+        assert normalize("search_web", {"query": "температура в Омске в Цельсиях"}) == {
+            "query": "температура в Омске в Цельсиях °C"
         }, rel
         assert normalize("search_web", {"query": "latest news in Riga"}) == {
             "query": "latest news in Riga"

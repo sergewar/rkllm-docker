@@ -587,18 +587,26 @@ def collect_tool_names(definitions) -> set:
     return names
 
 
-WEATHER_QUERY_PATTERN = re.compile(r"\b(weather|temperature|temp|forecast|degrees?|°)\b", re.I)
-TEMPERATURE_UNIT_PATTERN = re.compile(
-    r"\b(celsius|centigrade|fahrenheit|°\s*[cf]|[cf]\s*°)\b", re.I
+WEATHER_QUERY_PATTERN = re.compile(
+    r"\b(weather|temperature|temp|forecast|degrees?|°|how\s+(hot|cold)|current\s+conditions?|"
+    r"погод\w*|температур\w*|градус\w*|прогноз)\b",
+    re.I,
+)
+FAHRENHEIT_PATTERN = re.compile(
+    r"\b(fahrenheit|фаренгейт\w*|°\s*f|f\s*°|in\s+f\b|\d+\s*°?\s*f\b)", re.I
+)
+CELSIUS_PATTERN = re.compile(
+    r"\b(celsius|centigrade|цельси\w*|°\s*c|c\s*°|in\s+c\b|\d+\s*°?\s*c\b)", re.I
 )
 
 
 def normalize_tool_call_arguments(name: str, arguments: Any) -> Any:
-    """Bias weather searches toward Celsius-labelled sources.
+    """Bias weather searches toward sources with explicit Celsius numbers.
 
-    SearXNG's top AccuWeather snippets often contain bare Fahrenheit numbers
-    (e.g. "1 AM 45°"), which small models read as Celsius. Adding "in Celsius"
-    promotes sources that state the unit explicitly (Met Office, Yr, BBC).
+    SearXNG's top AccuWeather / Gismeteo snippets often contain bare Fahrenheit
+    numbers (e.g. "1 AM 45°") or no numbers at all, which small models misread
+    or replace with invented temperatures. Adding Celsius plus unit-labelled
+    sources (BBC, Met Office, "°C") promotes snippets that state the unit.
     """
     if name != "search_web" or not isinstance(arguments, dict):
         return arguments
@@ -608,12 +616,22 @@ def normalize_tool_call_arguments(name: str, arguments: Any) -> Any:
     query = query.strip()
     if (
         not query
-        or TEMPERATURE_UNIT_PATTERN.search(query)
+        or FAHRENHEIT_PATTERN.search(query)
         or not WEATHER_QUERY_PATTERN.search(query)
     ):
         return arguments
+    if any("\u0400" <= ch <= "\u04ff" for ch in query):
+        suffix = "" if "°C" in query or "°С" in query else " °C"
+    else:
+        suffix = "" if CELSIUS_PATTERN.search(query) else " in Celsius"
+        if "BBC" not in query and "Met Office" not in query:
+            suffix += " BBC Met Office"
+    if not suffix:
+        return arguments
+    trailing = re.search(r"[?!.]+$", query)
+    base = (query[: trailing.start()] if trailing else query).rstrip()
     arguments = dict(arguments)
-    arguments["query"] = query + " in Celsius"
+    arguments["query"] = base + suffix + (trailing.group(0) if trailing else "")
     return arguments
 
 
