@@ -25,6 +25,7 @@ def load_helpers(path):
         "compact_tool_definitions",
         "extra_tool_rules",
         "normalize_tool_call_arguments",
+        "tool_prompt_instruction",
     }
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
@@ -79,7 +80,10 @@ def main():
         assert "search_web first" in web_rules and "never invent or guess a URL" in web_rules, rel
         normalize = helpers["normalize_tool_call_arguments"]
         assert normalize("search_web", {"query": "weather in Vilnius"}) == {
-            "query": "weather in Vilnius in Celsius BBC Met Office"
+            "query": "weather in Vilnius in Celsius"
+        }, rel
+        assert normalize("search_web", {"query": "weather in Talsi Latvia"}) == {
+            "query": "weather in Talsi Latvia in Celsius"
         }, rel
         assert normalize("search_web", {"query": "weather in Riga in Fahrenheit"}) == {
             "query": "weather in Riga in Fahrenheit"
@@ -88,19 +92,19 @@ def main():
             "query": "weather in Riga in F"
         }, rel
         assert normalize("search_web", {"query": "temperature in Omsk in Celsius"}) == {
-            "query": "temperature in Omsk in Celsius BBC Met Office"
+            "query": "temperature in Omsk in Celsius"
         }, rel
         assert normalize("search_web", {"query": "what is 32C in Fahrenheit"}) == {
             "query": "what is 32C in Fahrenheit"
         }, rel
         assert normalize("search_web", {"query": "how hot is it in Dubai?"}) == {
-            "query": "how hot is it in Dubai in Celsius BBC Met Office?"
+            "query": "how hot is it in Dubai in Celsius?"
         }, rel
         assert normalize("search_web", {"query": "погода в Риге"}) == {
             "query": "погода в Риге °C"
         }, rel
         assert normalize("search_web", {"query": "температура в Омске в Цельсиях"}) == {
-            "query": "температура в Омске в Цельсиях °C"
+            "query": "температура в Омске в Цельсиях"
         }, rel
         assert normalize("search_web", {"query": "latest news in Riga"}) == {
             "query": "latest news in Riga"
@@ -108,6 +112,13 @@ def main():
         assert normalize("fetch_url", {"url": "https://example.com"}) == {
             "url": "https://example.com"
         }, rel
+        result_prompt = (
+            helpers["tool_prompt_instruction"](None, None, True)
+            if "tool_prompt_instruction" in helpers
+            else (ROOT / rel).read_text()
+        )
+        assert "Never copy temperatures, cities, or forecasts" in result_prompt, rel
+        assert "reliable data for that city" in result_prompt, rel
         print(f"PASS: {rel}")
     return 0
 

@@ -1142,12 +1142,12 @@ CELSIUS_PATTERN = re.compile(
 
 
 def normalize_tool_call_arguments(name: str, arguments: Any) -> Any:
-    """Bias weather searches toward sources with explicit Celsius numbers.
+    """Bias weather searches toward Celsius-labelled results for the requested city.
 
-    SearXNG's top AccuWeather / Gismeteo snippets often contain bare Fahrenheit
-    numbers (e.g. "1 AM 45°") or no numbers at all, which small models misread
-    or replace with invented temperatures. Adding Celsius plus unit-labelled
-    sources (BBC, Met Office, "°C") promotes snippets that state the unit.
+    SearXNG's top AccuWeather snippets often contain bare Fahrenheit numbers
+    (e.g. "1 AM 45°"), which small models read as Celsius. Adding "in Celsius"
+    (or "°C") promotes sources that state the unit explicitly without forcing
+    big-city-only sites (BBC/Met Office), which would lose small towns.
     """
     if name != "search_web" or not isinstance(arguments, dict):
         return arguments
@@ -1158,16 +1158,12 @@ def normalize_tool_call_arguments(name: str, arguments: Any) -> Any:
     if (
         not query
         or FAHRENHEIT_PATTERN.search(query)
+        or CELSIUS_PATTERN.search(query)
         or not WEATHER_QUERY_PATTERN.search(query)
     ):
         return arguments
-    if any("\u0400" <= ch <= "\u04ff" for ch in query):
-        suffix = "" if "°C" in query or "°С" in query else " °C"
-    else:
-        suffix = "" if CELSIUS_PATTERN.search(query) else " in Celsius"
-        if "BBC" not in query and "Met Office" not in query:
-            suffix += " BBC Met Office"
-    if not suffix:
+    suffix = " °C" if any("\u0400" <= ch <= "\u04ff" for ch in query) else " in Celsius"
+    if suffix.strip() in query:
         return arguments
     trailing = re.search(r"[?!.]+$", query)
     base = (query[: trailing.start()] if trailing else query).rstrip()
@@ -1303,7 +1299,12 @@ def build_prompt(
                 "A tool result has already been provided for the current user request. "
                 "Use it to answer the user now. Respond in normal prose. "
                 "Do not emit another <tool_call> unless the user asked for a new action "
-                "that needs a different tool."
+                "that needs a different tool.\n"
+                "Answer ONLY using facts from the tool result immediately above. "
+                "Never copy temperatures, cities, or forecasts from earlier messages "
+                "in the conversation. If the result does not give the temperature for "
+                "the requested city or has no temperature numbers, say you do not have "
+                "reliable data for that city instead of guessing."
             )
         else:
             definitions = []
