@@ -100,6 +100,27 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(payload["enable_thinking"])
         self.assertEqual(payload["max_tokens"], 160)
 
+    def test_intent_probe_requires_exact_device_and_action(self):
+        def intent(action, device):
+            call = good_call({"name": device})
+            call[0]["function"]["name"] = action
+            return MockHTTPResponse(response(call))
+
+        for action, device, expected in (
+            ("HassTurnOff", "卧室风扇", 0),
+            ("HassTurnOn", "卧室风扇", 1),
+            ("HassTurnOff", "Desk Lamp", 1),
+        ):
+            with self.subTest(action=action, device=device), patch.object(probe_ha.urllib.request, "urlopen", side_effect=[
+                intent("HassTurnOn", "Desk Lamp"),
+                intent(action, device),
+                MockHTTPResponse(response(content="4")),
+            ]) as mock_open, patch("builtins.print"):
+                self.assertEqual(probe_ha.main(["--intents"]), expected)
+                payload = json.loads(mock_open.call_args_list[0].args[0].data)
+                self.assertEqual([t["function"]["name"] for t in payload["tools"]], ["HassTurnOn", "HassTurnOff"])
+                self.assertNotIn("tool_choice", payload)
+
     def test_failed_response_reports_timing_and_short_output(self):
         stderr = io.StringIO()
         with patch.object(probe_ha.urllib.request, "urlopen", side_effect=[

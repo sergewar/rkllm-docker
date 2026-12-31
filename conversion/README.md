@@ -107,3 +107,10 @@ For MiniCPM5-2B on RK1820, use REASONING=off and REASONING_FORMAT=deepseek.
 In the local test this removed empty thinking markers from control answers.
 The bilingual service probe passed on that combination. Real devices and
 voice input were not connected. MiniCPM5-1B was unreliable for tool use.
+
+Run the same probe a second time with `--intents` to offer separate
+HassTurnOn and HassTurnOff functions. This checks exact English and
+Chinese device names and an arithmetic question with both tools available.
+On RK3576 and RK3588 the 2B model passed the single-service probe but
+failed the Chinese fan command and the arithmetic control in this test.
+Keep automatic control disabled during evaluation.

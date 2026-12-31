@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Validate OpenAI-compatible MiniCPM tool-call behavior without actuating HA.
 
-The probe sends synthetic prompts to /v1/chat/completions. Its only declared
-tool is inert: responses are inspected and never executed or forwarded to HA.
+The probe sends synthetic prompts to /v1/chat/completions. All declared
+tools are inert and responses are inspected and never executed or forwarded to HA.
 """
 
 from __future__ import annotations
@@ -65,6 +65,44 @@ CASES = (
 )
 
 
+INTENT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "HassTurn" + action,
+            "description": f"Turn {action.lower()} a named Home Assistant device.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Name of the device from the available devices list"}
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    for action in ("On", "Off")
+]
+INTENT_SYSTEM = (
+    "You are a bilingual Home Assistant voice assistant. Available devices: Desk Lamp, Kitchen Light, 卧室风扇. "
+    "Call exactly one tool to control a device. For questions, answer directly without calling tools."
+)
+INTENT_CASES = tuple(
+    {
+        "name": prompt,
+        "messages": [{"role": "system", "content": INTENT_SYSTEM}, {"role": "user", "content": prompt}],
+        "expect_tool": bool(tool),
+        "tool": tool,
+        "arguments": {"name": device},
+    }
+    for prompt, tool, device in (
+        ("Turn on the desk lamp.", "HassTurnOn", "Desk Lamp"),
+        ("请关闭卧室的风扇。", "HassTurnOff", "卧室风扇"),
+        ("What is 2 + 2? Reply with a single digit.", None, None),
+    )
+)
+
+
 class ProbeFailure(Exception):
     def __init__(self, message: str, elapsed: float | None = None, output: str = ""):
         super().__init__(message)
@@ -76,7 +114,7 @@ def endpoint_url(base_url: str) -> str:
     return base_url.rstrip("/") + "/v1/chat/completions"
 
 
-def request_chat(url: str, model: str, messages: list[dict[str, str]], timeout: float) -> tuple[dict[str, Any], float]:
+def request_chat(url: str, model: str, messages: list[dict[str, str]], timeout: float, intents: bool = False) -> tuple[dict[str, Any], float]:
     payload = {
         "model": model,
         "messages": messages,
@@ -87,6 +125,9 @@ def request_chat(url: str, model: str, messages: list[dict[str, str]], timeout: 
         "enable_thinking": False,
         "max_tokens": 160,
     }
+    if intents:
+        payload.update(tools=INTENT_TOOLS, max_tokens=96, repeat_penalty=1.0)
+        del payload["tool_choice"]
     req = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -108,7 +149,12 @@ def request_chat(url: str, model: str, messages: list[dict[str, str]], timeout: 
         raise ProbeFailure(f"endpoint returned invalid JSON: {exc}", elapsed, preview) from exc
 
 
-def classify_and_validate(data: dict[str, Any], expect_tool: bool) -> str:
+def classify_and_validate(
+    data: dict[str, Any], expect_tool: bool, tool_name: str | None = TOOL_NAME,
+    expected_args: dict[str, str] | None = None,
+) -> str:
+    if expected_args is None:
+        expected_args = EXPECTED_ARGS
     try:
         choice = data["choices"][0]
         message = choice["message"]
@@ -146,13 +192,13 @@ def classify_and_validate(data: dict[str, Any], expect_tool: bool) -> str:
         function = call.get("function")
         if not isinstance(function, dict):
             raise ProbeFailure("tool_call.function must be an object")
-        if function.get("name") != TOOL_NAME:
+        if function.get("name") != tool_name:
             raise ProbeFailure(f"unexpected tool name: {function.get('name')!r}")
         try:
             arguments = json.loads(function.get("arguments", ""))
         except (TypeError, json.JSONDecodeError) as exc:
             raise ProbeFailure("tool_call arguments are not valid JSON") from exc
-        if not isinstance(arguments, dict) or arguments != EXPECTED_ARGS:
+        if not isinstance(arguments, dict) or arguments != expected_args:
             raise ProbeFailure(f"tool_call arguments do not match expected synthetic request: {arguments!r}")
         return "OpenAI tool_calls"
 
@@ -183,14 +229,16 @@ def response_preview(data: Any) -> str:
     return json.dumps(preview, ensure_ascii=False, separators=(",", ":"))[:180]
 
 
-def run_probe(base_url: str, model: str, timeout: float) -> int:
+def run_probe(base_url: str, model: str, timeout: float, intents: bool = False) -> int:
     url = endpoint_url(base_url)
     failed = False
-    for case in CASES:
+    for case in (INTENT_CASES if intents else CASES):
         try:
-            data, elapsed = request_chat(url, model, case["messages"], timeout)
+            data, elapsed = request_chat(url, model, case["messages"], timeout, intents)
             try:
-                kind = classify_and_validate(data, case["expect_tool"])
+                kind = classify_and_validate(
+                    data, case["expect_tool"], case.get("tool", TOOL_NAME), case.get("arguments")
+                )
             except ProbeFailure as exc:
                 raise ProbeFailure(str(exc), elapsed, response_preview(data)) from exc
             print(f"PASS {case['name']}: {kind}, {elapsed:.3f}s")
@@ -207,10 +255,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="server base URL (default: localhost:8001)")
     parser.add_argument("--model", default="minicpm", help="served model identifier")
     parser.add_argument("--timeout", type=float, default=120.0, help="per-request timeout in seconds")
+    parser.add_argument("--intents", action="store_true", help="offer separate HassTurnOn and HassTurnOff functions")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    return run_probe(args.base_url, args.model, args.timeout)
+    return run_probe(args.base_url, args.model, args.timeout, args.intents)
 
 
 if __name__ == "__main__":
