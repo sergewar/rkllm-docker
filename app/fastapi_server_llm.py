@@ -28,6 +28,11 @@ import uvicorn
 import argparse
 from dataclasses import dataclass
 
+if __package__:
+    from . import minicpm
+else:
+    import minicpm
+
 
 @dataclass(frozen=True)
 class OutputDelta:
@@ -445,7 +450,8 @@ class RKLLMCallback(ctypes.Structure):
 # ==================== Pydantic Model Definitions ====================
 class ChatMessage(BaseModel):
     role: str = Field(..., description="Message role: system, user, assistant")
-    content: Union[str, List[Dict[str, Any]]] = Field(..., description="Message content")
+    content: Optional[Union[str, List[Dict[str, Any]]]] = None
+    tool_calls: Optional[List[Dict[str, Any]]] = None
 
 class Function(BaseModel):
     name: str = Field(..., description="Function name")
@@ -484,6 +490,7 @@ class UsageInfo(BaseModel):
     total_tokens: int = Field(default=0, description="Total tokens")
 
 class AssistantMessage(BaseModel):
+    tool_calls: Optional[List[Dict[str, Any]]] = None
     role: str = "assistant"
     content: str = ""
     reasoning_content: Optional[str] = None
@@ -504,6 +511,7 @@ class ChatCompletionResponse(BaseModel):
     system_fingerprint: Optional[str] = Field(default="fp_rkllm", description="System fingerprint")
 
 class DeltaMessage(BaseModel):
+    tool_calls: Optional[List[Dict[str, Any]]] = None
     role: Optional[str] = Field(None, description="Role")
     content: Optional[str] = Field(None, description="Content")
     reasoning_content: Optional[str] = Field(None, description="Reasoning content")
@@ -745,6 +753,13 @@ class RKLLMModel:
                 if ret != 0:
                     raise RuntimeError(f"RKLLM initialization failed with error code: {ret}")
 
+                if minicpm.enabled(self.model_path):
+                    # MiniCPM5 gets the full formatted conversation from the adapter.
+                    template = rkllm_lib.rkllm_set_chat_template
+                    template.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+                    template.restype = ctypes.c_int
+                    if template(self.handle, b"", b"", b"") != 0:
+                        raise RuntimeError("Could not configure MiniCPM5 chat template")
                 self.initialized = True
                 logger.info("LLM model initialized")
                 return True
@@ -858,7 +873,7 @@ def message_text(content: Union[str, List[Dict[str, Any]]]) -> str:
         return content
 
     parts = []
-    for part in content:
+    for part in content or []:
         if isinstance(part, dict) and part.get("type") == "text":
             parts.append(str(part.get("text", "")))
     return "".join(parts)
@@ -1010,7 +1025,9 @@ def process_chat_completion(request: ChatCompletionRequest, request_id: str) -> 
 
     try:
         # Build prompt
-        prompt = build_prompt(request.messages)
+        prompt = (minicpm.prompt(request, message_text, enable_thinking)
+                  if minicpm.enabled(rkllm_model.model_path) else build_prompt(request.messages))
+        req_state.prompt_tokens = estimate_tokens(prompt)
 
         logger.info(
             "[%s] request started: stream=%s messages=%s prompt_chars=%s max_tokens=%s",
@@ -1230,7 +1247,19 @@ async def list_models():
     response_model_exclude_none=True,
 )
 async def create_chat_completion(request: ChatCompletionRequest):
-    """Create chat completion - Fully OpenAI API compatible"""
+    """Create an OpenAI-compatible chat completion."""
+    use_minicpm = rkllm_model and minicpm.enabled(rkllm_model.model_path)
+    adapt_tools = use_minicpm and bool(minicpm.definitions(request))
+    if use_minicpm:
+        try:
+            for message in request.messages:
+                for call in message.tool_calls or []:
+                    minicpm.history_call(call)
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            raise HTTPException(status_code=400, detail="Invalid function call history")
+    if adapt_tools and (request.tool_choice not in (None, "auto") or
+                        any(t.type != "function" or not t.function for t in request.tools)):
+        raise HTTPException(status_code=400, detail="MiniCPM5 supports automatic function selection or none")
     reserve_request_slot()
 
     try:
@@ -1268,6 +1297,21 @@ async def create_chat_completion(request: ChatCompletionRequest):
                         ]
                     )
                     yield f"data: {initial_chunk.model_dump_json(exclude_unset=True, ensure_ascii=False)}\n\n"
+
+                    # A function call can span many callbacks. Never emit partial XML as an action.
+                    if adapt_tools:
+                        state = await asyncio.wrap_future(future)
+                        if state.error:
+                            raise RuntimeError(state.error)
+                        call = minicpm.tool_call(state.full_response, request.tools) if state.finish_reason == "stop" else None
+                        delta = {"tool_calls": [dict(call, index=0)]} if call else {"content": state.full_response}
+                        for payload, reason in [(delta, None), ({}, "tool_calls" if call else state.finish_reason)]:
+                            chunk = {"id": request_id, "created": created, "model": request.model,
+                                     "object": "chat.completion.chunk",
+                                     "choices": [{"index": 0, "delta": payload, "finish_reason": reason}]}
+                            yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
 
                     # Stream results
                     start_time = time.time()
@@ -1376,7 +1420,9 @@ async def create_chat_completion(request: ChatCompletionRequest):
                         raise HTTPException(status_code=500, detail=req_state.error)
 
                     # Estimate token usage
-                    prompt_tokens = estimate_tokens(build_prompt(request.messages))
+                    prompt_tokens = req_state.prompt_tokens
+                    call = (minicpm.tool_call(req_state.full_response, request.tools)
+                            if adapt_tools and req_state.finish_reason == "stop" else None)
                     completion_tokens = estimate_tokens(
                         req_state.full_response + req_state.reasoning_response
                     )
@@ -1390,14 +1436,15 @@ async def create_chat_completion(request: ChatCompletionRequest):
                             ChatCompletionResponseChoice(
                                 index=0,
                                 message=AssistantMessage(
-                                    content=req_state.full_response,
+                                    content="" if call else req_state.full_response,
+                                    tool_calls=[call] if call else None,
                                     **(
                                         {"reasoning_content": req_state.reasoning_response}
                                         if req_state.reasoning_response
                                         else {}
                                     ),
                                 ),
-                                finish_reason=req_state.finish_reason
+                                finish_reason="tool_calls" if call else req_state.finish_reason
                             )
                         ],
                         usage=UsageInfo(

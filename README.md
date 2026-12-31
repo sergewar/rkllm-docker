@@ -579,3 +579,7 @@ See [`models/README.md`](models/README.md) for build scopes, image tags, and pri
 This is a personal experiment, so there is no formal support or release schedule. Reproducible issues and tested pull requests are still welcome.
 
 Include the board, SoC, operating system, kernel, NPU driver, image tag, model variant, test command, and relevant logs with compatibility reports. Keep model binaries, credentials, and download tokens out of Git.
+
+## MiniCPM5 conversion experiments
+
+See [conversion and bilingual voice checks](conversion/README.md) for the pinned CPU recipes, separate RKNN3 targets and non-actuating OpenAI probe.
