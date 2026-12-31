@@ -114,3 +114,35 @@ Chinese device names and an arithmetic question with both tools available.
 On RK3576 and RK3588 the 2B model passed the single-service probe but
 failed the Chinese fan command and the arithmetic control in this test.
 Keep automatic control disabled during evaluation.
+
+## Build a local model image
+
+Use Python 3.9 or newer and Docker BuildKit. Keep both Docker repositories
+side by side, or pass `--rkllm3-dir /path/to/rkllm3-docker` for RKNN3.
+The model directory must end in the exact checkpoint name and chip.
+Allow space in TMPDIR for a copy of the runtime files and in Docker for
+the resulting ARM64 image. No Hub write access is needed.
+
+```bash
+python3 conversion/package_text.py /work/out/MiniCPM5-2B/rk1820 --verify-only
+python3 conversion/package_text.py /work/out/MiniCPM5-2B/rk1820
+```
+
+This builds `minicpm5-2b:rk1820-local`. For RK1820 use the runtime mounts,
+DMA heap and host network in the RKLLM3 Docker guide, omitting the model
+directory mount. RK3572 needs its native runtime and core mask 0x1.
+RK3576 and RK3588 use the RKLLM server and the matching NPU devices.
+
+The script checks the exact hashes in `board-tested.json` before building.
+A new export can differ. Test it with read-only model mounts first and
+update the matching hashes only after hardware validation. Keep new files
+out of shared catalogs until they have a verified public revision.
+
+After publication, generate the catalog files in a new staging directory.
+Supply the actual commit ID from that specific Hugging Face repository.
+For example, run `python3 conversion/catalog_text.py MiniCPM5-2B RKNN3 "$HF_COMMIT" /tmp/verified-2b-rknn3`.
+The command checks public metadata and all hashes before writing any definitions.
+Review and copy the generated models/ tree to rkllm3-docker for RKNN3 or
+rkllm-docker for RKLLM. The RK1820 2B variant uses w4a16-1.2.0 to preserve
+the existing w4a16 catalog entry. RK3572 uses its dedicated publishing workflow.
+Use the RKLLM base tag from package_text.py for the RK3576 and RK3588 builds.

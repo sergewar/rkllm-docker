@@ -176,7 +176,10 @@ jobs:
           set -euo pipefail
           definition="models/$INPUT_MODEL_KIND/$INPUT_MODEL_ID/$INPUT_PLATFORM/$INPUT_QUANTIZATION.env"
           test -f "$definition"
-          set -a; source "$definition"; set +a
+          set -a
+          # shellcheck source=/dev/null
+          source "$definition"
+          set +a
           MODEL_KIND="${MODEL_KIND:-$INPUT_MODEL_KIND}"
           [[ "$MODEL_KIND" == "$INPUT_MODEL_KIND" ]]
           [[ "${RKLLM_EMBED_FLASH:-0}" =~ ^[01]$ ]]
