@@ -42,7 +42,12 @@ case "$target" in
     artifacts=("$file")
     ;;
   rk3572|rk1820|rk1828)
-    check_version rknn3-toolkit 1.1.0
+    if [[ $target == rk3572 ]]; then
+      check_version rknn3-toolkit 1.1.0
+    else
+      export PYTHONPATH="${TOOLKIT_DEPS:?path to isolated RKNN3 1.2.0 installation}"
+      check_version rknn3-toolkit 1.2.0
+    fi
     rev=7f8c7d848448fa14cf16ba359ca98405c8bb94b5
     zoo=${ZOO:?set ZOO to the RKNN3 model zoo checkout}
     [[ $(git -C "$zoo" rev-parse HEAD) == "$rev" ]]
@@ -50,7 +55,7 @@ case "$target" in
     base=$out/$name
     if [[ $size == 1B ]]; then
       example=$zoo/examples/MiniCPM5/python
-      PYTHONPATH="${EXPORT_DEPS:?set EXPORT_DEPS for Transformers 4.51.3}" \
+      PYTHONPATH="${EXPORT_DEPS:?set EXPORT_DEPS for Transformers 4.51.3}:${PYTHONPATH:-}" \
         python -u "$example/export_llm.py" --model_path "$src" --export_llm_path "$base.onnx"
       python -u "$example/export_rknn.py" --platform "$target" --onnx_path "$base.onnx" \
         --config "$base.config.pkl" --rknn_path "$base.rknn"

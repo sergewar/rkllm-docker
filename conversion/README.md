@@ -14,7 +14,7 @@ and use only configuration files produced by your own export.
 | RK3576 | RKLLM 1.3.1 W4A16 G128 | RKLLM 1.3.1 |
 | RK3588 onboard NPU | RKLLM 1.3.1 W8A8 | RKLLM 1.3.1 |
 | RK3572 | RKNN3 1.1.0 W4A16 group32, 1B only | RKNN3 native 1.1.0 |
-| RK1820 or RK1828 | RKNN3 W4A16 group32, exact card target | Matching RKNN3 proxy and card runtime |
+| RK1820 or RK1828 | RKNN3 1.2.0 W4A16 group32, exact card target | RKNN3 1.2.0 proxy and card runtime |
 
 These are conversion candidates. Check hardware results before distributing.
 RK182x DRAM is separate from the host. Verify SKU and card memory first.
@@ -38,7 +38,7 @@ bash "$recipe/minicpm.sh" 1B rk3588
 (cd out/MiniCPM5-1B/rk3576 && sha256sum -c SHA256SUMS)
 ```
 
-For RKNN3 use Python 3.12, Torch 2.7.0, Toolkit 1.1.0 and
+For RK3572 text use Python 3.12, Torch 2.7.0, Toolkit 1.1.0 and
 [the pinned Model Zoo](https://github.com/airockchip/rknn3-model-zoo/tree/7f8c7d848448fa14cf16ba359ca98405c8bb94b5).
 In the RKNN3 environment, prepare the 1B exporter overlay separately.
 
@@ -48,6 +48,8 @@ export EXPORT_DEPS="$PWD/export-deps"
 python -m pip install --no-deps --target "$EXPORT_DEPS" transformers==4.51.3 tokenizers==0.21.4 huggingface-hub==0.34.4
 bash "$recipe/minicpm.sh" 1B rk3572
 ```
+
+For RK182x text, configure TOOLKIT_DEPS as below and substitute the verified card target for rk3572.
 
 ## Vision
 
