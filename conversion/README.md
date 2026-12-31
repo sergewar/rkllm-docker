@@ -92,3 +92,18 @@ activity separately. Test RKNN3 through its own server and port.
 RK182x 使用主机代理。请先核实加速卡型号、板载内存和运行时版本。
 转换成功后仍需在真机上验证。测试脚本仅检查中英文模拟请求和返回格式，
 不会控制真实设备。发布时请保留 Apache 2.0 许可、原作者信息、修改说明和文件校验值。
+
+Build the native vision demo on x86 Linux with the ARM64 cross compiler
+using `bash "$recipe/build-vision-demo.sh" rk3572`, or use rk3588 for the
+RK1820 host. Use a fresh work directory. The RK3572 version disables RGA
+preprocessing, closes the thinking prefix and sets repetition penalty to 1.0.
+Use Ubuntu 24.04 or compatible glibc with the cross-built binary. The
+original RK3572 demo described both red and blue controls as monochrome.
+The adjusted version named each correctly. This is a two-image sanity
+check, not evidence of general vision quality. The runtime still warned
+about chat template initialization. Use matching 1.2 runtime libraries.
+
+For MiniCPM5-2B on RK1820, use REASONING=off and REASONING_FORMAT=deepseek.
+In the local test this removed empty thinking markers from control answers.
+The bilingual service probe passed on that combination. Real devices and
+voice input were not connected. MiniCPM5-1B was unreliable for tool use.
