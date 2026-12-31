@@ -167,6 +167,7 @@ class MiniCPMApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         prompt = self.model.prompts[-1]
+        self.assertTrue(prompt.startswith("<s><|im_start|>system\n"))
         self.assertIn("Use tools when needed.", prompt)
         self.assertIn("Turn on light.study.", prompt)
         self.assertIn('<function name="ha_call_service">', prompt)

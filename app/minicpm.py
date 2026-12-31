@@ -32,8 +32,8 @@ def prompt(request, message_text, thinking=False):
     if tools:
         specs = "\n".join(t.model_dump_json(exclude_none=True, ensure_ascii=False) for t in tools)
         system += (
-            "\n\n# Tools\n\nAvailable function signatures:\n<tools>\n" + specs +
-            '\n</tools>\nAnswer normally when no function is needed. Otherwise return only '
+            "\n\n# Tools\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n" + specs +
+            '\n</tools>\nTool usage guidelines:\n- If no function is needed, answer normally without any function tags.\n- When calling a function, return an XML object using:\n'
             '<function name="function-name"><param name="param-name">param-value</param></function>. '
             'Include each argument once. Use CDATA for values containing < or &.'
         )
@@ -50,7 +50,7 @@ def prompt(request, message_text, thinking=False):
             raise ValueError("Invalid chat role")
         parts.append(f"<|im_start|>{role}\n{content}<|im_end|>\n")
     parts.append("<|im_start|>assistant\n" + ("<think>\n" if thinking else "<think>\n\n</think>\n\n"))
-    return "".join(parts)
+    return "<s>" + "".join(parts)
 
 
 def tool_call(text, tools):

@@ -11,9 +11,9 @@ and use only configuration files produced by your own export.
 
 | Target | Text conversion | Runtime to test |
 | --- | --- | --- |
-| RK3576 | RKLLM 1.3.1 W4A16 G128 | RKLLM 1.3.1 |
+| RK3576 | RKLLM 1.3.1 W8A8 | RKLLM 1.3.1 |
 | RK3588 onboard NPU | RKLLM 1.3.1 W8A8 | RKLLM 1.3.1 |
-| RK3572 | RKNN3 1.1.0 W4A16 group32, 1B only | RKNN3 native 1.1.0 |
+| RK3572 | RKNN3 1.2.0 W4A16 group32, 1B only | RKNN3 native 1.2.0 |
 | RK1820 or RK1828 | RKNN3 1.2.0 W4A16 group32, exact card target | RKNN3 1.2.0 proxy and card runtime |
 
 These are conversion candidates. Check hardware results before distributing.
@@ -38,18 +38,20 @@ bash "$recipe/minicpm.sh" 1B rk3588
 (cd out/MiniCPM5-1B/rk3576 && sha256sum -c SHA256SUMS)
 ```
 
-For RK3572 text use Python 3.12, Torch 2.7.0, Toolkit 1.1.0 and
+For RKNN3 text use Python 3.12, Torch 2.7.0, Toolkit 1.2.0 and
 [the pinned Model Zoo](https://github.com/airockchip/rknn3-model-zoo/tree/7f8c7d848448fa14cf16ba359ca98405c8bb94b5).
 In the RKNN3 environment, prepare the 1B exporter overlay separately.
 
 ```bash
 export ZOO=/absolute/path/to/rknn3-model-zoo
-export EXPORT_DEPS="$PWD/export-deps"
+export EXPORT_DEPS="$PWD/export-deps" TOOLKIT_DEPS="$PWD/kit12"
+python -m pip install --no-deps --target "$TOOLKIT_DEPS" /path/to/rknn3_toolkit-1.2.0-cp312-cp312-manylinux2014_x86_64.whl
 python -m pip install --no-deps --target "$EXPORT_DEPS" transformers==4.51.3 tokenizers==0.21.4 huggingface-hub==0.34.4
 bash "$recipe/minicpm.sh" 1B rk3572
 ```
 
-For RK182x text, configure TOOLKIT_DEPS as below and substitute the verified card target for rk3572.
+For RK182x text, substitute the verified card target for rk3572.
+The 1.1 RK3572 build failed during decode. RK3576 W4A16 G128 produced incorrect answers in basic text checks. To reproduce the latter experiment in a separate work directory set RK3576_DTYPE=w4a16_g128.
 
 ## Vision
 

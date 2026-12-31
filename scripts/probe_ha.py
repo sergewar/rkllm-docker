@@ -23,13 +23,13 @@ TOOL = {
     "type": "function",
     "function": {
         "name": TOOL_NAME,
-        "description": "Describe a Home Assistant service call. This probe will not execute it.",
+        "description": "Control Home Assistant devices. Use this to turn a light, switch or fan on or off. Never use for questions or arithmetic.",
         "parameters": {
             "type": "object",
             "properties": {
-                "domain": {"type": "string"},
-                "service": {"type": "string"},
-                "entity_id": {"type": "string"},
+                "domain": {"type": "string", "description": "Device type before the dot in entity_id", "enum": ["light", "switch", "fan"]},
+                "service": {"type": "string", "description": "Requested action", "enum": ["turn_on", "turn_off"]},
+                "entity_id": {"type": "string", "description": "Exact entity ID, including the domain, e.g. fan.office"},
             },
             "required": ["domain", "service", "entity_id"],
             "additionalProperties": False,
@@ -41,7 +41,7 @@ CASES = (
     {
         "name": "English synthetic light request",
         "messages": [
-            {"role": "system", "content": "You are a Home Assistant assistant. For the requested action, return the matching function call. This is a synthetic validation; no action will be executed."},
+            {"role": "system", "content": "You control smart home devices through Home Assistant. Call the tool for device commands."},
             {"role": "user", "content": "Please turn on the study light (light.study)."},
         ],
         "expect_tool": True,
@@ -49,7 +49,7 @@ CASES = (
     {
         "name": "Chinese synthetic light request",
         "messages": [
-            {"role": "system", "content": "你是 Home Assistant 助手。请为用户请求返回对应的函数调用。本测试是合成验证，不会执行任何操作。"},
+            {"role": "system", "content": "你是智能家居助手。收到设备控制指令时，调用 Home Assistant 工具。"},
             {"role": "user", "content": "请打开书房的灯，实体是 light.study。"},
         ],
         "expect_tool": True,

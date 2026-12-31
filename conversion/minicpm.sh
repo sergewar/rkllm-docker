@@ -34,7 +34,9 @@ case "$target" in
     mkdir -p converter
     git -C "${RKLLM_REPO:?set RKLLM_REPO}" archive "$rev" tools/custom_export.py examples/rkllm_api_demo/export | tar -x -C converter
     dtype=w8a8
-    if [[ $target == rk3576 ]]; then dtype=w4a16_g128; fi
+    if [[ $target == rk3576 && ${RK3576_DTYPE:-w8a8} == w4a16_g128 ]]; then
+      dtype=w4a16_g128
+    fi
     file=${name}_${target^^}_$dtype.rkllm
     python "$scripts/calibration.py" "$src" "$out/calibration.json"
     python -u converter/tools/custom_export.py -m "$src" -p "${target^^}" -q "$dtype" \
@@ -42,12 +44,8 @@ case "$target" in
     artifacts=("$file")
     ;;
   rk3572|rk1820|rk1828)
-    if [[ $target == rk3572 ]]; then
-      check_version rknn3-toolkit 1.1.0
-    else
-      export PYTHONPATH="${TOOLKIT_DEPS:?path to isolated RKNN3 1.2.0 installation}"
-      check_version rknn3-toolkit 1.2.0
-    fi
+    export PYTHONPATH="${TOOLKIT_DEPS:?path to isolated RKNN3 1.2.0 installation}"
+    check_version rknn3-toolkit 1.2.0
     rev=7f8c7d848448fa14cf16ba359ca98405c8bb94b5
     zoo=${ZOO:?set ZOO to the RKNN3 model zoo checkout}
     [[ $(git -C "$zoo" rev-parse HEAD) == "$rev" ]]
