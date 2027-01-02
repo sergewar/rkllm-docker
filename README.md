@@ -157,6 +157,8 @@ ghcr.io/hanzo-huang/rkllm-docker/<llm-or-vlm>/<model>:<platform>-<quantization>
 | Llama 3.2 3B Instruct | — | ✅ | ✅ | ✅ |
 | MiniCPM3 4B | — | ✅ | ✅ | ✅ |
 | MiniCPM4 0.5B | — | ✅ | ✅ | ✅ |
+| [MiniCPM5 1B](https://huggingface.co/HanzoHuang/MiniCPM5-1B-RKLLM) | — | — | ✅ | ✅ |
+| [MiniCPM5 2B](https://huggingface.co/HanzoHuang/MiniCPM5-2B-RKLLM) | — | — | ✅ | ✅ |
 | Qwen2 0.5B Instruct | — | ✅ | ✅ | ✅ |
 | Qwen2.5 1.5B Instruct | ✅ | — | ✅ | ✅ |
 | Qwen2.5 3B Instruct | ✅ | — | ✅ | ✅ |
@@ -168,6 +170,18 @@ ghcr.io/hanzo-huang/rkllm-docker/<llm-or-vlm>/<model>:<platform>-<quantization>
 For future W4A16 conversions, use **W4A16-g128** (`w4a16-g128` in image tags
 and definition names) instead of W4A16 (`w4a16`). The older `w4a16` variant
 remains listed only for existing model artifacts and compatibility.
+
+**MiniCPM5 text images** use RKLLM 1.3.1. All four published images passed
+HTTP inference on their target boards. Use the following model and tag
+with the [LLM launch command](#llm).
+
+| Model ID | RK3576 tag | RK3588 tag |
+| --- | --- | --- |
+| `minicpm5-1b` | `rk3576-w8a8` | `rk3588-w8a8` |
+| `minicpm5-2b` | `rk3576-w8a8` | `rk3588-w8a8` |
+
+For example, pull `ghcr.io/hanzo-huang/rkllm-docker/llm/minicpm5-2b:rk3588-w8a8`.
+For RK3572 or an RK1820 PCIe card, see [RKLLM3 Docker](https://github.com/Hanzo-Huang/rkllm3-docker#configured-model-images).
 
 Gemma 3 4B IT has a language-only conversion and does not accept image input.
 Gemma 4 E2B IT retains its legacy language-only images and also has separate
@@ -216,7 +230,7 @@ Toolkit versions are recorded in every model definition and model card:
 - **RKLLM Toolkit v1.3.0:** DeepSeek R1 Distill Qwen 1.5B, MiniCPM3 4B,
   MiniCPM4 0.5B, Qwen2 0.5B, Qwen3 1.7B, Llama 3.2 1B/3B,
   Gemma 4 E2B IT, and Qwen3.5 2B/4B.
-- **RKLLM Toolkit v1.3.1:** Qwen3 0.6B (RK3576, export context 8192),
+- **RKLLM Toolkit v1.3.1:** MiniCPM5 1B and 2B (text), Qwen3 0.6B (RK3576, export context 8192),
   Gemma 4 E2B IT multimodal (export context 8192),
   Spark-X2.5 1.7B (text-only, context 4096), and
   Qwen3-VL-2B-Instruct/4B-Instruct (VLM, export context 8192, tested serving
@@ -245,7 +259,7 @@ Model licenses and usage restrictions are determined by their original authors. 
 | Platform | Test status | Model images | Notes |
 | --- | --- | --- | --- |
 | RK3576 | Measured | W4A16 and W8A8 | Current benchmark data comes from this platform. |
-| RK3588 | Configured | W8A8 | Model definitions and platform tuning are included; no benchmark is published here. |
+| RK3588 | MiniCPM5 tested | W8A8 | Both 1B and 2B passed the HTTP text smoke test. |
 
 All published images target `linux/arm64`. They are not intended to perform NPU inference on x86-64, macOS, or Windows hosts.
 
@@ -529,7 +543,7 @@ sudo docker run --rm -it \
   rkllm-env:dev
 ```
 
-Changes under `app/`, `docker/`, `runtime/`, `scripts/`, or `requirements.txt` require rebuilding the runtime image.
+README-only pushes skip image builds. Changes under `app/`, `docker/`, `runtime/`, `scripts/`, or `requirements.txt` require rebuilding the runtime image.
 
 ### Add a Model Image
 
@@ -580,6 +594,12 @@ This is a personal experiment, so there is no formal support or release schedule
 
 Include the board, SoC, operating system, kernel, NPU driver, image tag, model variant, test command, and relevant logs with compatibility reports. Keep model binaries, credentials, and download tokens out of Git.
 
-## MiniCPM5 conversion experiments
+## MiniCPM5 conversion and tool calls
+
+MiniCPM5-1B was unreliable for tool calls. On both boards, 2B passed explicit
+bilingual light-service requests but translated a device name incorrectly
+and failed an arithmetic control when offered separate on/off tools.
+Validate the device and action independently before executing a command.
+MiniCPM-V remains experimental and has no published image here.
 
 See [conversion and bilingual voice checks](conversion/README.md) for the pinned CPU recipes, separate RKNN3 targets and non-actuating OpenAI probe.
