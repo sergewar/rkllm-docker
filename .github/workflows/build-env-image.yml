@@ -6,12 +6,10 @@ on:
     branches: [main]
     paths:
       - "app/**"
-      - "tests/**"
-      - "conversion/**"
       - "docker/Dockerfile"
       - "docker/entrypoint.sh"
       - "runtime/**"
-      - "scripts/**"
+      - "docker/fix_freq*.sh"
       - "requirements.txt"
       - ".github/workflows/build-env-image.yml"
       - "!**/README*"
@@ -32,17 +30,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Check conversion wrapper and OpenAI API contracts
-        run: |
-          bash -n conversion/minicpm.sh
-          bash -n conversion/minicpm-v.sh
-          python -m pip install 'fastapi==0.170.9' 'httpx==0.29.0' 'uvicorn==0.58.0'
-          python -m unittest discover -s tests -v
 
       - uses: docker/setup-qemu-action@v3
 

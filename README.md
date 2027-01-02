@@ -496,8 +496,6 @@ These experimental RK3576 results use the same long-form prompt. Stable RAM is m
 
 W4A16 was faster and used less memory than W8A8 in every recorded test. Results are comparative, not guaranteed: cooling, clock settings, runtime versions, and background workloads affect performance.
 
-The machine-readable results are in [`benchmarks/rk3576.csv`](benchmarks/rk3576.csv).
-
 </details>
 
 ## Repository Structure
@@ -505,12 +503,10 @@ The machine-readable results are in [`benchmarks/rk3576.csv`](benchmarks/rk3576.
 ```text
 .
 ├── app/                      Separate LLM and VLM FastAPI servers
-├── benchmarks/               Measured speed and memory data
-├── docker/                   Runtime Dockerfile, model Dockerfile, entrypoint
+├── docker/                   Dockerfiles, entrypoint and platform tuning
 ├── models/<llm-or-vlm>/<model>/<platform>/<quantization>.env
 │                             Model download definitions
 ├── runtime/                  ARM64 RKLLM/RKNN libraries and Python wheel
-├── scripts/                  Platform detection and frequency tuning
 └── .github/workflows/        Environment and model image builds
 ```
 
@@ -543,7 +539,7 @@ sudo docker run --rm -it \
   rkllm-env:dev
 ```
 
-README-only pushes skip image builds. Changes under `app/`, `docker/`, `runtime/`, `scripts/`, or `requirements.txt` require rebuilding the runtime image.
+README-only pushes skip image builds. Changes under `app/`, `docker/`, `runtime/`, or `requirements.txt` require rebuilding the runtime image.
 
 ### Add a Model Image
 
@@ -576,7 +572,7 @@ MODEL_SHA256=<lowercase-sha256>
 
 Use a direct `/resolve/` URL, not a `/blob/` page. Never commit access tokens. For a private model, configure the `MODEL_DOWNLOAD_TOKEN` repository secret.
 
-See [`models/README.md`](models/README.md) for build scopes, image tags, and private download options.
+For VLM images, also specify the matching vision encoder with `VISION_MODEL_URL`, `VISION_MODEL_FILE` and `VISION_MODEL_SHA256`. Pin the same `env-<commit>` base tag across a release.
 
 ## Limitations
 
@@ -594,12 +590,10 @@ This is a personal experiment, so there is no formal support or release schedule
 
 Include the board, SoC, operating system, kernel, NPU driver, image tag, model variant, test command, and relevant logs with compatibility reports. Keep model binaries, credentials, and download tokens out of Git.
 
-## MiniCPM5 conversion and tool calls
+## MiniCPM5 tool calls
 
 MiniCPM5-1B was unreliable for tool calls. On both boards, 2B passed explicit
 bilingual light-service requests but translated a device name incorrectly
 and failed an arithmetic control when offered separate on/off tools.
 Validate the device and action independently before executing a command.
 MiniCPM-V remains experimental and has no published image here.
-
-See [conversion and bilingual voice checks](conversion/README.md) for the pinned CPU recipes, separate RKNN3 targets and non-actuating OpenAI probe.

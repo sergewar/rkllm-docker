@@ -9,3 +9,4 @@ models/**/*.rkllm
 !models/.build/**/*.rknn
 !models/.build/
 !models/.build/**
+build/

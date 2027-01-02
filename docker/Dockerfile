@@ -48,7 +48,7 @@ COPY runtime/LICENSE.rkllm /usr/share/doc/rkllm/
 COPY app/fastapi_server_llm.py /app/fastapi_server_llm.py
 COPY app/minicpm.py /app/minicpm.py
 COPY app/fastapi_server_vlm.py /app/fastapi_server_vlm.py
-COPY scripts/fix_freq*.sh /app/
+COPY docker/fix_freq*.sh /app/
 COPY docker/entrypoint.sh /app/docker-entrypoint.sh
 
 RUN chmod 0755 /app/docker-entrypoint.sh /app/fix_freq*.sh \
