@@ -9,7 +9,7 @@ on:
       - "docker/Dockerfile"
       - "docker/entrypoint.sh"
       - "runtime/**"
-      - "docker/fix_freq*.sh"
+      - "scripts/fix_freq*.sh"
       - "requirements.txt"
       - ".github/workflows/build-env-image.yml"
       - "!**/README*"

@@ -503,7 +503,8 @@ W4A16 was faster and used less memory than W8A8 in every recorded test. Results 
 ```text
 .
 ├── app/                      Separate LLM and VLM FastAPI servers
-├── docker/                   Dockerfiles, entrypoint and platform tuning
+├── docker/                   Dockerfiles and entrypoint
+├── scripts/                  Platform detection and frequency tuning
 ├── models/<llm-or-vlm>/<model>/<platform>/<quantization>.env
 │                             Model download definitions
 ├── runtime/                  ARM64 RKLLM/RKNN libraries and Python wheel
@@ -539,7 +540,7 @@ sudo docker run --rm -it \
   rkllm-env:dev
 ```
 
-README-only pushes skip image builds. Changes under `app/`, `docker/`, `runtime/`, or `requirements.txt` require rebuilding the runtime image.
+README-only pushes skip image builds. Changes under `app/`, `docker/`, `runtime/`, `scripts/fix_freq*.sh`, or `requirements.txt` require rebuilding the runtime image.
 
 ### Add a Model Image
 
